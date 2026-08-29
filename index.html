@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ステータス計算ツール</title>
+<!-- iOS ホーム画面追加用のメタタグ -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ステータス計算">
+<style>
+  body { font-family: 'Helvetica Neue', Arial, sans-serif; background: #f4f6f8; padding: 15px; margin: 0; color: #333; }
+  .container { max-width: 600px; margin: auto; background: #fff; padding: 25px 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.05); }
+  h1 { font-size: 1.4rem; text-align: center; margin-bottom: 25px; color: #444; }
+  .form-group { margin-bottom: 18px; }
+  label { display: block; margin-bottom: 6px; font-weight: bold; font-size: 0.95rem; color: #555; }
+  .sp-input, select {
+    width: 100%; box-sizing: border-box; padding: 12px 15px; font-size: 16px;
+    border: 1px solid #ddd; border-radius: 8px; appearance: none; outline: none; background: #fafafa;
+    transition: border-color 0.2s;
+  }
+  .sp-input:focus, select:focus { border-color: #007bff; background: #fff; }
+  .flex-row { display: flex; gap: 10px; }
+  .flex-row input { flex: 1; }
+  
+  .result-box { background: #eef2f5; padding: 20px; border-radius: 10px; margin-top: 25px; margin-bottom: 20px; }
+  .result-box h3 { margin-top: 0; font-size: 1.2rem; text-align: center; border-bottom: 2px solid #ddd; padding-bottom: 10px; margin-bottom: 15px; color: #333; }
+  .result-item { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px dashed #ccc; }
+  .result-item:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+  .result-title { font-size: 0.9rem; color: #666; }
+  .val { font-weight: bold; font-size: 1.4rem; color: #d9534f; display: block; margin-top: 5px; }
+  .base-val { font-size: 0.85rem; color: #777; display: block; margin-top: 3px; }
+
+  /* ボタン */
+  .btn {
+    width: 100%; padding: 14px; font-size: 16px; font-weight: bold; border: none; border-radius: 8px; cursor: pointer; text-align: center; transition: background-color 0.2s, opacity 0.2s;
+  }
+  .btn:active { opacity: 0.8; }
+  .btn-primary { background-color: #007bff; color: white; margin-top: 15px; }
+  .btn-danger { background-color: #dc3545; color: white; width: auto; padding: 6px 12px; font-size: 0.85rem; }
+
+  /* テーブル記録エリア */
+  .record-section { margin-top: 30px; border-top: 2px solid #eee; padding-top: 20px; }
+  .record-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+  .record-header h3 { margin: 0; font-size: 1.1rem; color: #444; }
+  .table-wrapper { overflow-x: auto; background: #fff; border: 1px solid #eee; border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th, td { border-bottom: 1px solid #eee; padding: 10px 8px; text-align: center; white-space: nowrap; }
+  th { background-color: #f8f9fa; color: #555; font-weight: bold; }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:nth-child(even) { background-color: #fafafa; }
+  .empty-msg { text-align: center; color: #999; padding: 15px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🏇 ステータス計算ツール</h1>
+
+  <div class="form-group">
+    <label>馬の名前</label>
+    <input type="text" id="horse_name" class="sp-input" placeholder="例: スペシャルウィーク" value="名無しの馬" oninput="calc()">
+  </div>
+
+  <div class="form-group">
+    <label>距離</label>
+    <select id="distance" onchange="calc()">
+      <option value="短距離">短距離</option>
+      <option value="マイル">マイル</option>
+      <option value="中距離">中距離</option>
+      <option value="長距離">長距離</option>
+    </select>
+  </div>
+
+  <div class="form-group">
+    <label>スピード実数値</label>
+    <input type="number" id="base_spd" class="sp-input" value="100" inputmode="numeric" oninput="calc()">
+  </div>
+  <div class="form-group">
+    <label>パワー実数値</label>
+    <input type="number" id="base_pow" class="sp-input" value="100" inputmode="numeric" oninput="calc()">
+  </div>
+  <div class="form-group">
+    <label>スタミナ実数値</label>
+    <input type="number" id="base_sta" class="sp-input" value="100" inputmode="numeric" oninput="calc()">
+  </div>
+
+  <div class="form-group">
+    <label>パッシブ (スキル枠1)</label>
+    <select id="skill1" onchange="calc()">
+      <option value="なし">なし</option>
+      <option value="スピードスター">スピードスター</option>
+      <option value="脳筋">脳筋</option>
+      <option value="スピード大アップ">スピード大アップ</option>
+      <option value="パワー大アップ">パワー大アップ</option>
+      <option value="距離得意">距離得意</option>
+      <option value="同族嫌悪">同族嫌悪</option>
+    </select>
+  </div>
+  <div class="form-group">
+    <label>パッシブ (スキル枠2)</label>
+    <select id="skill2" onchange="calc()">
+      <option value="なし">なし</option>
+      <option value="スピードスター">スピードスター</option>
+      <option value="脳筋">脳筋</option>
+      <option value="スピード大アップ">スピード大アップ</option>
+      <option value="パワー大アップ">パワー大アップ</option>
+      <option value="距離得意">距離得意</option>
+      <option value="同族嫌悪">同族嫌悪</option>
+    </select>
+  </div>
+
+  <div class="form-group">
+    <label>装備 (常時倍率) [スピ/パワ/スタ]</label>
+    <div class="flex-row">
+      <input type="number" step="0.01" id="eq_p_spd" class="sp-input" placeholder="スピ" value="1" inputmode="decimal" oninput="calc()">
+      <input type="number" step="0.01" id="eq_p_pow" class="sp-input" placeholder="パワ" value="1" inputmode="decimal" oninput="calc()">
+      <input type="number" step="0.01" id="eq_p_sta" class="sp-input" placeholder="スタ" value="1" inputmode="decimal" oninput="calc()">
+    </div>
+  </div>
+  <div class="form-group">
+    <label>装備 (条件倍率) [スピ/パワ/スタ]</label>
+    <div class="flex-row">
+      <input type="number" step="0.01" id="eq_c_spd" class="sp-input" placeholder="スピ" value="1" inputmode="decimal" oninput="calc()">
+      <input type="number" step="0.01" id="eq_c_pow" class="sp-input" placeholder="パワ" value="1" inputmode="decimal" oninput="calc()">
+      <input type="number" step="0.01" id="eq_c_sta" class="sp-input" placeholder="スタ" value="1" inputmode="decimal" oninput="calc()">
+    </div>
+  </div>
+
+  <div class="result-box">
+    <h3>現在の計算結果</h3>
+    <div class="result-item">
+      <div class="result-title">スピード</div>
+      <span id="res_spd" class="val">0</span>
+      <span class="base-val">条件スキル適用前: <span id="base_res_spd">0</span></span>
+    </div>
+    <div class="result-item">
+      <div class="result-title">パワー</div>
+      <span id="res_pow" class="val">0</span>
+      <span class="base-val">条件スキル適用前: <span id="base_res_pow">0</span></span>
+    </div>
+    <div class="result-item">
+      <div class="result-title">スタミナ</div>
+      <span id="res_sta" class="val">0</span>
+      <span class="base-val">条件スキル適用前: <span id="base_res_sta">0</span></span>
+    </div>
+
+    <button type="button" class="btn btn-primary" onclick="addRecord()">📝 結果をシートに記録</button>
+  </div>
+
+  <div class="record-section">
+    <div class="record-header">
+      <h3>📋 記録シート</h3>
+      <button type="button" class="btn btn-danger" onclick="clearRecords()">リセット</button>
+    </div>
+    
+    <div class="table-wrapper">
+      <table id="record_table">
+        <thead>
+          <tr>
+            <th>馬の名前</th>
+            <th>距離</th>
+            <th>パッシブ</th>
+            <th>計算スコア (スピ / パワ / スタ)</th>
+          </tr>
+        </thead>
+        <tbody id="record_body">
+          <tr id="empty_row"><td colspan="4" class="empty-msg">まだ記録がありません</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+  let currentResults = {};
+
+  function calc() {
+    let base_spd = Number(document.getElementById('base_spd').value) || 0;
+    let base_pow = Number(document.getElementById('base_pow').value) || 0;
+    let base_sta = Number(document.getElementById('base_sta').value) || 0;
+
+    let dist = document.getElementById('distance').value;
+    let d_spd=1, d_pow=1, d_sta=1;
+    if(dist==="短距離"){ d_spd=1.4; d_pow=0.8; }
+    else if(dist==="マイル"){ d_spd=1.2; d_pow=1.2; }
+    else if(dist==="中距離"){ d_spd=0.9; d_pow=1.3; }
+    else if(dist==="長距離"){ d_spd=0.6; d_pow=1.0; }
+
+    let s1 = document.getElementById('skill1').value;
+    let s2 = document.getElementById('skill2').value;
+
+    let sk_spd=1, sk_pow=1, sk_sta=1;
+    [s1, s2].forEach(s => {
+      if(s==="スピードスター"){ sk_spd*=1.35; sk_sta*=0.9; }
+      if(s==="脳筋"){ sk_pow*=1.35; sk_spd*=0.9; }
+      if(s==="スピード大アップ"){ sk_spd*=1.25; }
+      if(s==="パワー大アップ"){ sk_pow*=1.25; }
+      if(s==="距離得意"){ sk_spd*=1.15; sk_pow*=1.15; sk_sta*=1.15; }
+      if(s==="同族嫌悪"){ sk_spd*=1.2; sk_pow*=1.2; sk_sta*=1.2; }
+    });
+
+    let eq_p_spd = Number(document.getElementById('eq_p_spd').value) || 1;
+    let eq_p_pow = Number(document.getElementById('eq_p_pow').value) || 1;
+    let eq_p_sta = Number(document.getElementById('eq_p_sta').value) || 1;
+
+    let m_spd = base_spd * d_spd * sk_spd * eq_p_spd;
+    let m_pow = base_pow * d_pow * sk_pow * eq_p_pow;
+    let m_sta = base_sta * d_sta * sk_sta * eq_p_sta;
+
+    let eq_c_spd = Number(document.getElementById('eq_c_spd').value) || 1;
+    let eq_c_pow = Number(document.getElementById('eq_c_pow').value) || 1;
+    let eq_c_sta = Number(document.getElementById('eq_c_sta').value) || 1;
+
+    let f_spd = m_spd * eq_c_spd;
+    let f_pow = m_pow * eq_c_pow;
+    let f_sta = m_sta * eq_c_sta;
+
+    const formatNum = (num) => Number.isInteger(num) ? num : Number(num.toFixed(3));
+
+    let res_m_spd = formatNum(m_spd);
+    let res_m_pow = formatNum(m_pow);
+    let res_m_sta = formatNum(m_sta);
+
+    let res_f_spd = formatNum(f_spd);
+    let res_f_pow = formatNum(f_pow);
+    let res_f_sta = formatNum(f_sta);
+
+    document.getElementById('base_res_spd').innerText = res_m_spd;
+    document.getElementById('base_res_pow').innerText = res_m_pow;
+    document.getElementById('base_res_sta').innerText = res_m_sta;
+
+    document.getElementById('res_spd').innerText = res_f_spd;
+    document.getElementById('res_pow').innerText = res_f_pow;
+    document.getElementById('res_sta').innerText = res_f_sta;
+
+    // パッシブ文字列作成
+    let passives = [s1, s2].filter(s => s !== "なし").join(" + ") || "なし";
+
+    // 一時データ保持
+    currentResults = {
+      horseName: document.getElementById('horse_name').value || '名無しの馬',
+      dist: dist,
+      passives: passives,
+      score: `${res_f_spd} / ${res_f_pow} / ${res_f_sta}`,
+      baseScore: `${res_m_spd} / ${res_m_pow} / ${res_m_sta}`
+    };
+  }
+
+  function addRecord() {
+    let tbody = document.getElementById('record_body');
+    
+    // 空メッセージ行があれば削除
+    let emptyRow = document.getElementById('empty_row');
+    if (emptyRow) {
+      emptyRow.remove();
+    }
+
+    let tr = document.createElement('tr');
+
+    let tdName = document.createElement('td');
+    tdName.textContent = currentResults.horseName;
+
+    let tdDist = document.createElement('td');
+    tdDist.textContent = currentResults.dist;
+
+    let tdPassive = document.createElement('td');
+    tdPassive.textContent = currentResults.passives;
+
+    let tdScore = document.createElement('td');
+    tdScore.innerHTML = `<strong>${currentResults.score}</strong><br><small style="color:#777;">(前: ${currentResults.baseScore})</small>`;
+
+    tr.appendChild(tdName);
+    tr.appendChild(tdDist);
+    tr.appendChild(tdPassive);
+    tr.appendChild(tdScore);
+
+    tbody.appendChild(tr);
+  }
+
+  function clearRecords() {
+    let tbody = document.getElementById('record_body');
+    tbody.innerHTML = '<tr id="empty_row"><td colspan="4" class="empty-msg">まだ記録がありません</td></tr>';
+  }
+
+  // 初回計算
+  calc();
+</script>
+</body>
+</html>

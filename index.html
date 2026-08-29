@@ -158,13 +158,12 @@
         <thead>
           <tr>
             <th>馬の名前</th>
-            <th>距離</th>
             <th>パッシブ</th>
             <th>計算スコア (スピ / パワ / スタ)</th>
           </tr>
         </thead>
         <tbody id="record_body">
-          <tr id="empty_row"><td colspan="4" class="empty-msg">まだ記録がありません</td></tr>
+          <tr id="empty_row"><td colspan="3" class="empty-msg">まだ記録がありません</td></tr>
         </tbody>
       </table>
     </div>
@@ -260,9 +259,6 @@
     let tdName = document.createElement('td');
     tdName.textContent = currentResults.horseName;
 
-    let tdDist = document.createElement('td');
-    tdDist.textContent = currentResults.dist;
-
     let tdPassive = document.createElement('td');
     tdPassive.textContent = currentResults.passives;
 
@@ -270,7 +266,6 @@
     tdScore.innerHTML = `<strong>${currentResults.score}</strong><br><small style="color:#777;">(前: ${currentResults.baseScore})</small>`;
 
     tr.appendChild(tdName);
-    tr.appendChild(tdDist);
     tr.appendChild(tdPassive);
     tr.appendChild(tdScore);
 
@@ -279,7 +274,7 @@
 
   function clearRecords() {
     let tbody = document.getElementById('record_body');
-    tbody.innerHTML = '<tr id="empty_row"><td colspan="4" class="empty-msg">まだ記録がありません</td></tr>';
+    tbody.innerHTML = '<tr id="empty_row"><td colspan="3" class="empty-msg">まだ記録がありません</td></tr>';
   }
 
   // 初回計算

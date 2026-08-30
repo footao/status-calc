@@ -38,6 +38,7 @@
   .btn:active { opacity: 0.8; }
   .btn-primary { background-color: #007bff; color: white; margin-top: 15px; }
   .btn-danger { background-color: #dc3545; color: white; width: auto; padding: 6px 12px; font-size: 0.85rem; }
+  .btn-delete-row { background-color: #ff9800; color: white; border: none; border-radius: 6px; padding: 6px 10px; font-size: 0.8rem; cursor: pointer; }
 
   /* テーブル記録エリア */
   .record-section { margin-top: 30px; border-top: 2px solid #eee; padding-top: 20px; }
@@ -45,7 +46,7 @@
   .record-header h3 { margin: 0; font-size: 1.1rem; color: #444; }
   .table-wrapper { overflow-x: auto; background: #fff; border: 1px solid #eee; border-radius: 8px; }
   table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-  th, td { border-bottom: 1px solid #eee; padding: 10px 8px; text-align: center; white-space: nowrap; }
+  th, td { border-bottom: 1px solid #eee; padding: 10px 8px; text-align: center; white-space: nowrap; vertical-align: middle; }
   th { background-color: #f8f9fa; color: #555; font-weight: bold; }
   tbody tr:last-child td { border-bottom: none; }
   tbody tr:nth-child(even) { background-color: #fafafa; }
@@ -150,7 +151,7 @@
   <div class="record-section">
     <div class="record-header">
       <h3>📋 記録シート</h3>
-      <button type="button" class="btn btn-danger" onclick="clearRecords()">リセット</button>
+      <button type="button" class="btn btn-danger" onclick="clearRecords()">全件リセット</button>
     </div>
     
     <div class="table-wrapper">
@@ -160,10 +161,11 @@
             <th>馬の名前</th>
             <th>パッシブ</th>
             <th>計算スコア (スピ / パワ / スタ)</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody id="record_body">
-          <tr id="empty_row"><td colspan="3" class="empty-msg">まだ記録がありません</td></tr>
+          <tr id="empty_row"><td colspan="4" class="empty-msg">まだ記録がありません</td></tr>
         </tbody>
       </table>
     </div>
@@ -265,16 +267,31 @@
     let tdScore = document.createElement('td');
     tdScore.innerHTML = `<strong>${currentResults.score}</strong><br><small style="color:#777;">(前: ${currentResults.baseScore})</small>`;
 
+    // 削除ボタン列の作成
+    let tdAction = document.createElement('td');
+    let delBtn = document.createElement('button');
+    delBtn.textContent = '削除';
+    delBtn.className = 'btn-delete-row';
+    delBtn.onclick = function() {
+      tr.remove();
+      // 全ての行が消えたら空メッセージを再表示
+      if (tbody.children.length === 0) {
+        clearRecords();
+      }
+    };
+    tdAction.appendChild(delBtn);
+
     tr.appendChild(tdName);
     tr.appendChild(tdPassive);
     tr.appendChild(tdScore);
+    tr.appendChild(tdAction);
 
     tbody.appendChild(tr);
   }
 
   function clearRecords() {
     let tbody = document.getElementById('record_body');
-    tbody.innerHTML = '<tr id="empty_row"><td colspan="3" class="empty-msg">まだ記録がありません</td></tr>';
+    tbody.innerHTML = '<tr id="empty_row"><td colspan="4" class="empty-msg">まだ記録がありません</td></tr>';
   }
 
   // 初回計算

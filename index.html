@@ -45,7 +45,8 @@
   .record-section { margin-top: 30px; border-top: 2px solid #eee; padding-top: 20px; }
   .record-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px; }
   .record-header h3 { margin: 0; font-size: 1.1rem; color: #444; }
-  .record-actions { display: flex; gap: 5px; }
+  .record-actions { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+  .sort-select { padding: 6px 10px; border-radius: 6px; border: 1px solid #ccc; font-size: 0.85rem; outline: none; background: #fff; cursor: pointer; width: auto; }
   .table-wrapper { overflow-x: auto; background: #fff; border: 1px solid #eee; border-radius: 8px; }
   table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
   th, td { border-bottom: 1px solid #eee; padding: 10px 8px; text-align: center; white-space: nowrap; vertical-align: middle; }
@@ -56,6 +57,11 @@
 
   /* 非表示用クラス */
   .hidden-col { display: none !important; }
+
+  /* ドラッグ＆ドロップ用 */
+  .draggable-row { cursor: grab; transition: background-color 0.2s; }
+  .draggable-row:active { cursor: grabbing; }
+  .draggable-row.over { border-top: 3px solid #007bff; background-color: #eef2f5 !important; }
 </style>
 </head>
 <body>
@@ -79,15 +85,15 @@
 
   <div class="form-group">
     <label>スピード実数値</label>
-    <input type="number" id="base_spd" class="sp-input" value="100" inputmode="numeric" oninput="calc()">
+    <input type="number" id="base_spd" class="sp-input" placeholder="入力してください" inputmode="numeric" oninput="calc()">
   </div>
   <div class="form-group">
     <label>パワー実数値</label>
-    <input type="number" id="base_pow" class="sp-input" value="100" inputmode="numeric" oninput="calc()">
+    <input type="number" id="base_pow" class="sp-input" placeholder="入力してください" inputmode="numeric" oninput="calc()">
   </div>
   <div class="form-group">
     <label>スタミナ実数値</label>
-    <input type="number" id="base_sta" class="sp-input" value="100" inputmode="numeric" oninput="calc()">
+    <input type="number" id="base_sta" class="sp-input" placeholder="入力してください" inputmode="numeric" oninput="calc()">
   </div>
 
   <div class="form-group">
@@ -157,8 +163,15 @@
     <div class="record-header">
       <h3>📋 記録シート</h3>
       <div class="record-actions">
+        <select id="sort_select" onchange="sortRecords()" class="sort-select">
+          <option value="default">追加順</option>
+          <option value="spd_desc">スピードが高い順</option>
+          <option value="pow_desc">パワーが高い順</option>
+          <option value="sta_desc">スタミナが高い順</option>
+          <option value="manual" disabled hidden>手動</option>
+        </select>
         <button type="button" class="btn-toggle" onclick="togglePassive()">パッシブ表示</button>
-        <button type="button" class="btn btn-danger" onclick="clearRecords()">全件リセット</button>
+        <button type="button" class="btn btn-danger" onclick="clearRecords()">全リセット</button>
       </div>
     </div>
     
@@ -182,7 +195,9 @@
 
 <script>
   let currentResults = {};
-  let showPassive = false; // パッシブ列の表示状態（デフォルトは非表示）
+  let showPassive = false;
+  let recordIdCounter = 0;
+  let dragSrcEl = null;
 
   function togglePassive() {
     showPassive = !showPassive;
@@ -269,29 +284,33 @@
     document.getElementById('res_pow').innerText = res_f_pow;
     document.getElementById('res_sta').innerText = res_f_sta;
 
-    // パッシブ文字列作成
     let passives = [s1, s2].filter(s => s !== "なし").join(" + ") || "なし";
 
-    // 一時データ保持
     currentResults = {
       horseName: document.getElementById('horse_name').value || '名無しの馬',
       dist: dist,
       passives: passives,
       score: `${res_f_spd} / ${res_f_pow} / ${res_f_sta}`,
-      baseScore: `${res_m_spd} / ${res_m_pow} / ${res_m_sta}`
+      baseScore: `${res_m_spd} / ${res_m_pow} / ${res_m_sta}`,
+      finalSpd: res_f_spd,
+      finalPow: res_f_pow,
+      finalSta: res_f_sta
     };
   }
 
   function addRecord() {
     let tbody = document.getElementById('record_body');
-    
-    // 空メッセージ行があれば削除
     let emptyRow = document.getElementById('empty_row');
     if (emptyRow) {
       emptyRow.remove();
     }
 
     let tr = document.createElement('tr');
+    tr.className = 'draggable-row';
+    tr.dataset.id = recordIdCounter++;
+    tr.dataset.spd = currentResults.finalSpd;
+    tr.dataset.pow = currentResults.finalPow;
+    tr.dataset.sta = currentResults.finalSta;
 
     let tdName = document.createElement('td');
     tdName.textContent = currentResults.horseName;
@@ -306,14 +325,12 @@
     let tdScore = document.createElement('td');
     tdScore.innerHTML = `<strong>${currentResults.score}</strong><br><small style="color:#777;">(前: ${currentResults.baseScore})</small>`;
 
-    // 削除ボタン列の作成
     let tdAction = document.createElement('td');
     let delBtn = document.createElement('button');
     delBtn.textContent = '削除';
     delBtn.className = 'btn-delete-row';
     delBtn.onclick = function() {
       tr.remove();
-      // 全ての行が消えたら空メッセージを再表示
       if (tbody.children.length === 0) {
         clearRecords();
       }
@@ -325,16 +342,113 @@
     tr.appendChild(tdScore);
     tr.appendChild(tdAction);
 
+    addDragAndDropHandlers(tr);
+
     tbody.appendChild(tr);
+    sortRecords();
+
+    document.getElementById('base_spd').value = "";
+    document.getElementById('base_pow').value = "";
+    document.getElementById('base_sta').value = "";
+    calc();
+  }
+
+  function sortRecords() {
+    let tbody = document.getElementById('record_body');
+    let rows = Array.from(tbody.querySelectorAll('tr:not(#empty_row)'));
+    if (rows.length === 0) return;
+
+    let sortKey = document.getElementById('sort_select').value;
+    if (sortKey === 'manual') return; // 手動の時はソートしない
+
+    rows.sort((a, b) => {
+      if (sortKey === 'default') {
+        return Number(a.dataset.id) - Number(b.dataset.id);
+      } else if (sortKey === 'spd_desc') {
+        return Number(b.dataset.spd) - Number(a.dataset.spd);
+      } else if (sortKey === 'pow_desc') {
+        return Number(b.dataset.pow) - Number(a.dataset.pow);
+      } else if (sortKey === 'sta_desc') {
+        return Number(b.dataset.sta) - Number(a.dataset.sta);
+      }
+      return 0;
+    });
+
+    rows.forEach(row => tbody.appendChild(row));
   }
 
   function clearRecords() {
     let tbody = document.getElementById('record_body');
     let colspan = showPassive ? 4 : 3;
     tbody.innerHTML = `<tr id="empty_row"><td colspan="${colspan}" id="empty_colspan" class="empty-msg">まだ記録がありません</td></tr>`;
+    document.getElementById('sort_select').value = 'default';
   }
 
-  // 初回計算
+  // ドラッグ＆ドロップ関連の処理
+  function handleDragStart(e) {
+    this.style.opacity = '0.4';
+    dragSrcEl = this;
+    e.dataTransfer.effectAllowed = 'move';
+    // Firefox対応用にダミーデータをセット
+    e.dataTransfer.setData('text/plain', '');
+  }
+
+  function handleDragOver(e) {
+    if (e.preventDefault) {
+      e.preventDefault(); 
+    }
+    e.dataTransfer.dropEffect = 'move';
+    return false;
+  }
+
+  function handleDragEnter(e) {
+    this.classList.add('over');
+  }
+
+  function handleDragLeave(e) {
+    this.classList.remove('over');
+  }
+
+  function handleDrop(e) {
+    if (e.stopPropagation) {
+      e.stopPropagation();
+    }
+    if (dragSrcEl !== this) {
+      let tbody = document.getElementById('record_body');
+      let rows = Array.from(tbody.querySelectorAll('tr'));
+      let srcIndex = rows.indexOf(dragSrcEl);
+      let tgtIndex = rows.indexOf(this);
+      
+      if (srcIndex < tgtIndex) {
+         this.parentNode.insertBefore(dragSrcEl, this.nextSibling);
+      } else {
+         this.parentNode.insertBefore(dragSrcEl, this);
+      }
+      
+      // 手動で動かした場合、セレクトボックスを「手動」にする
+      document.getElementById('sort_select').value = 'manual';
+    }
+    return false;
+  }
+
+  function handleDragEnd(e) {
+    this.style.opacity = '1';
+    let rows = document.getElementById('record_body').querySelectorAll('tr');
+    rows.forEach(function (row) {
+      row.classList.remove('over');
+    });
+  }
+
+  function addDragAndDropHandlers(row) {
+    row.setAttribute('draggable', 'true');
+    row.addEventListener('dragstart', handleDragStart, false);
+    row.addEventListener('dragenter', handleDragEnter, false);
+    row.addEventListener('dragover', handleDragOver, false);
+    row.addEventListener('dragleave', handleDragLeave, false);
+    row.addEventListener('drop', handleDrop, false);
+    row.addEventListener('dragend', handleDragEnd, false);
+  }
+
   calc();
 </script>
 </body>

@@ -39,11 +39,13 @@
   .btn-primary { background-color: #007bff; color: white; margin-top: 15px; }
   .btn-danger { background-color: #dc3545; color: white; width: auto; padding: 6px 12px; font-size: 0.85rem; }
   .btn-delete-row { background-color: #ff9800; color: white; border: none; border-radius: 6px; padding: 6px 10px; font-size: 0.8rem; cursor: pointer; }
+  .btn-toggle { background-color: #6c757d; color: white; border: none; border-radius: 6px; padding: 6px 12px; font-size: 0.85rem; cursor: pointer; margin-right: 5px; }
 
   /* テーブル記録エリア */
   .record-section { margin-top: 30px; border-top: 2px solid #eee; padding-top: 20px; }
-  .record-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+  .record-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px; }
   .record-header h3 { margin: 0; font-size: 1.1rem; color: #444; }
+  .record-actions { display: flex; gap: 5px; }
   .table-wrapper { overflow-x: auto; background: #fff; border: 1px solid #eee; border-radius: 8px; }
   table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
   th, td { border-bottom: 1px solid #eee; padding: 10px 8px; text-align: center; white-space: nowrap; vertical-align: middle; }
@@ -51,6 +53,9 @@
   tbody tr:last-child td { border-bottom: none; }
   tbody tr:nth-child(even) { background-color: #fafafa; }
   .empty-msg { text-align: center; color: #999; padding: 15px; }
+
+  /* 非表示用クラス */
+  .hidden-col { display: none !important; }
 </style>
 </head>
 <body>
@@ -151,7 +156,10 @@
   <div class="record-section">
     <div class="record-header">
       <h3>📋 記録シート</h3>
-      <button type="button" class="btn btn-danger" onclick="clearRecords()">全件リセット</button>
+      <div class="record-actions">
+        <button type="button" class="btn-toggle" onclick="togglePassive()">パッシブ表示</button>
+        <button type="button" class="btn btn-danger" onclick="clearRecords()">全件リセット</button>
+      </div>
     </div>
     
     <div class="table-wrapper">
@@ -159,13 +167,13 @@
         <thead>
           <tr>
             <th>馬の名前</th>
-            <th>パッシブ</th>
+            <th id="th_passive" class="hidden-col">パッシブ</th>
             <th>計算スコア (スピ / パワ / スタ)</th>
             <th>操作</th>
           </tr>
         </thead>
         <tbody id="record_body">
-          <tr id="empty_row"><td colspan="4" class="empty-msg">まだ記録がありません</td></tr>
+          <tr id="empty_row"><td colspan="3" id="empty_colspan" class="empty-msg">まだ記録がありません</td></tr>
         </tbody>
       </table>
     </div>
@@ -174,6 +182,33 @@
 
 <script>
   let currentResults = {};
+  let showPassive = false; // パッシブ列の表示状態（デフォルトは非表示）
+
+  function togglePassive() {
+    showPassive = !showPassive;
+    let btn = document.querySelector('.btn-toggle');
+    btn.textContent = showPassive ? 'パッシブ非表示' : 'パッシブ表示';
+
+    let th = document.getElementById('th_passive');
+    if (showPassive) {
+      th.classList.remove('hidden-col');
+    } else {
+      th.classList.add('hidden-col');
+    }
+
+    let rows = document.getElementById('record_body').querySelectorAll('tr');
+    rows.forEach(row => {
+      if (row.id === 'empty_row') {
+        row.querySelector('td').colSpan = showPassive ? 4 : 3;
+      } else {
+        let td = row.querySelector('.td-passive');
+        if (td) {
+          if (showPassive) td.classList.remove('hidden-col');
+          else td.classList.add('hidden-col');
+        }
+      }
+    });
+  }
 
   function calc() {
     let base_spd = Number(document.getElementById('base_spd').value) || 0;
@@ -263,6 +298,10 @@
 
     let tdPassive = document.createElement('td');
     tdPassive.textContent = currentResults.passives;
+    tdPassive.className = 'td-passive';
+    if (!showPassive) {
+      tdPassive.classList.add('hidden-col');
+    }
 
     let tdScore = document.createElement('td');
     tdScore.innerHTML = `<strong>${currentResults.score}</strong><br><small style="color:#777;">(前: ${currentResults.baseScore})</small>`;
@@ -291,7 +330,8 @@
 
   function clearRecords() {
     let tbody = document.getElementById('record_body');
-    tbody.innerHTML = '<tr id="empty_row"><td colspan="4" class="empty-msg">まだ記録がありません</td></tr>';
+    let colspan = showPassive ? 4 : 3;
+    tbody.innerHTML = `<tr id="empty_row"><td colspan="${colspan}" id="empty_colspan" class="empty-msg">まだ記録がありません</td></tr>`;
   }
 
   // 初回計算

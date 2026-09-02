@@ -1,0 +1,906 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>おあしすっち 育成プランナー</title>
+<style>
+  :root{color-scheme:light dark;--bd:#c9cdd4;--mut:#6b7280;--hi:#0b7285;--warn:#b45309}
+  @media (prefers-color-scheme:dark){:root{--bd:#3a3f47;--mut:#9aa3af;--hi:#4dd0e1;--warn:#fbbf24}}
+  body{font:14px/1.65 system-ui,"Segoe UI","Hiragino Kaku Gothic ProN",Meiryo,sans-serif;
+       margin:0 auto;padding:16px;max-width:860px}
+  h1{font-size:19px;margin:0 0 2px}
+  h2{font-size:15px;margin:22px 0 6px;border-bottom:1px solid var(--bd);padding-bottom:3px}
+  .meta{color:var(--mut);font-size:12px;margin:0 0 14px}
+  fieldset{border:1px solid var(--bd);border-radius:6px;margin:0 0 12px;padding:8px 10px}
+  legend{font-size:12px;color:var(--mut);padding:0 4px}
+  .row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+  label{font-size:12px;color:var(--mut);display:flex;flex-direction:column;gap:2px}
+  input,select{font:inherit;padding:4px 6px;border:1px solid var(--bd);border-radius:4px;
+               background:transparent;color:inherit}
+  input[type=number]{width:76px}
+  .wide{flex:1 1 200px}.wide input{width:100%}
+  button{font:inherit;font-weight:600;padding:8px 20px;border-radius:6px;border:1px solid var(--hi);
+         background:var(--hi);color:#fff;cursor:pointer}
+  button:disabled{opacity:.5;cursor:default}
+  table{border-collapse:collapse;width:100%;font-size:13px;margin:4px 0}
+  th,td{border-bottom:1px solid var(--bd);padding:5px 6px;text-align:right;white-space:nowrap}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--mut);font-weight:600;font-size:12px}
+  tr.best td{font-weight:700;color:var(--hi)}
+  .note{color:var(--mut);font-size:12px;margin:6px 0}
+  .warn{color:var(--warn)}
+  .box{border:1px solid var(--hi);border-radius:6px;padding:10px 12px;margin:8px 0}
+  .big{font-size:16px;font-weight:700}
+  .tw{overflow-x:auto}
+</style>
+</head>
+<body>
+<h1>おあしすっち 育成プランナー</h1>
+<p class="meta">モデル 194レース学習 / 2026-09-02T10:23:15 ・ 特訓 30回 × 平均+3.0ポイント前提</p>
+
+<fieldset><legend>馬</legend>
+  <div class="row">
+    <label>スピード<input type="number" id="sp" value="40" min="1"></label>
+    <label>パワー<input type="number" id="pw" value="40" min="1"></label>
+    <label>スタミナ<input type="number" id="st" value="40" min="1"></label>
+    <label>残り特訓<input type="number" id="nt" value="30" min="0" max="60"></label>
+    <label>調子<select id="cond"><option>好調</option><option selected>普通</option><option>不調</option></select></label>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <label>パッシブ1<select id="p1"></select></label>
+    <label>パッシブ2<select id="p2"></select></label>
+  </div>
+</fieldset>
+
+<fieldset><legend>装備</legend>
+  <div class="row">
+    <label>SP+<input type="number" id="eq_a0" value="0"></label>
+    <label>PW+<input type="number" id="eq_a1" value="0"></label>
+    <label>ST+<input type="number" id="eq_a2" value="0"></label>
+    <label>★効果名<input id="eq_lb" list="lbs" placeholder="俊足の加護" style="width:130px"></label>
+    <label class="wide">効果の説明文<input id="eq_ds" placeholder="スピードが常時9.1%上昇"></label>
+  </div>
+</fieldset>
+<fieldset><legend>お守り</legend>
+  <div class="row">
+    <label>SP+<input type="number" id="ch_a0" value="0"></label>
+    <label>PW+<input type="number" id="ch_a1" value="0"></label>
+    <label>ST+<input type="number" id="ch_a2" value="0"></label>
+    <label>★効果名<input id="ch_lb" list="lbs" placeholder="持久の加護" style="width:130px"></label>
+    <label class="wide">効果の説明文<input id="ch_ds" placeholder="スタミナが常時2%上昇"></label>
+  </div>
+</fieldset>
+<datalist id="lbs"></datalist>
+
+<fieldset><legend>出走先</legend>
+  <div class="row">
+    <label>距離<select id="dist"><option value="">全部くらべる</option></select></label>
+    <label>馬場<select id="track"><option value="">両方</option></select></label>
+    <button id="go">計算する</button>
+  </div>
+</fieldset>
+
+<div id="out"></div>
+
+<script>// ===== oasis model.js — Python の oasis_core と同じ予測をブラウザで行う =====
+// export_model_json() が出す model.json を読み、
+//   実効ステータス → 特徴量 → 線形結合 → モンテカルロ → 3連単の組確率
+// までを再現する。**特徴量は名前で対応付ける**（位置対応にすると、パッシブの
+// 増減で静かにズレるため）。Python 側との一致は tools/parity_test.js で検証する。
+const OasisModel = (() => {
+
+  // --- パッシブの倍率を畳み込んだ実効ステータス（Python: effective_stats）---
+  function effectiveStats(speed, power, stamina, passives, dist, track, M, ctx) {
+    ctx = ctx || {};
+    const v = { speed: +speed, power: +power, stamina: +stamina };
+    for (const p of (passives || [])) {
+      const sp = M.spec[p];
+      if (!sp || !sp.mult || !Object.keys(sp.mult).length) continue;
+      if (sp.scope === 'aptitude' && sp.scope_arg !== dist && sp.scope_arg !== track) continue;
+      if (sp.scope === 'same_species' && !ctx.same_species) continue;
+      const duty = Math.min(Math.max(sp.duty == null ? 1 : sp.duty, 0), 1);
+      for (const k of Object.keys(sp.mult)) {
+        if (k in v) v[k] *= (1 + (+sp.mult[k] - 1) * duty);
+      }
+    }
+    for (const k of Object.keys(v)) v[k] = Math.max(v[k], 1);
+    return v;
+  }
+
+  // --- 装備・お守りの効果 → 倍率（Python: _pct_mults + item_effect_spec）---
+  // 倍率の**大きさ**は説明文から、**発動範囲(scope/duty)は M.item_scope から**取る。
+  // 効果名で引けなければ effect_key、それでも引けなければ**乗せない**。
+  // （説明文だけから推測すると『首位の呪い』が 0.49% → 6.2% に化ける。12倍。）
+  const _STAT_JA = {'スピード':'speed','パワー':'power','スタミナ':'stamina','全ステータス':'all'};
+  const _RE_PCT  = /(スピード|パワー|スタミナ|全ステータス)が[^。、%％\d]{0,6}(\d+(?:\.\d+)?)[%％](上昇|低下|アップ|ダウン)/g;
+  const _RE_PAIR = /(スピード|パワー|スタミナ)と(スピード|パワー|スタミナ)が[^。、%％\d]{0,6}(\d+(?:\.\d+)?)[%％](上昇|低下|アップ|ダウン)/g;
+  const _RE_ABIL = /走行能力が(\d+(?:\.\d+)?)[%％](上昇|低下)/g;
+  const _RE_CONS = /スタミナ消費量[^。]*?(\d+(?:\.\d+)?)[%％](増加|減少)/g;
+  const _RE_RECV = /(?:最大)?スタミナの(\d+(?:\.\d+)?)[%％]を?回復/g;
+  const _UP = new Set(['上昇','アップ']);
+  const _all = (re, d) => { re.lastIndex = 0; const o = []; let m; while ((m = re.exec(d))) o.push(m); return o; };
+
+  function pctMults(desc) {
+    let d = String(desc || ''), mult = {};
+    const mul = (k, v) => { mult[k] = (mult[k] == null ? 1 : mult[k]) * v; };
+    for (const m of _all(_RE_CONS, d)) mul('stamina', m[2] === '減少' ? 1 + +m[1] / 100 : 1 - +m[1] / 100);
+    for (const m of _all(_RE_RECV, d)) mul('stamina', 1 + +m[1] / 100);
+    for (const m of _all(_RE_ABIL, d)) { const v = m[2] === '上昇' ? 1 + +m[1] / 100 : 1 - +m[1] / 100;
+      for (const k of ['speed','power','stamina']) mul(k, v); }
+    // 「AとBがそれぞれN%」を先に処理し、**その部分を文字列から抜いてから** _RE_PCT に渡す
+    // （抜かないと後半が二重に掛かって 1.03 が 1.0609 になる）。
+    for (const m of _all(_RE_PAIR, d)) { const v = _UP.has(m[4]) ? 1 + +m[3] / 100 : 1 - +m[3] / 100;
+      mul(_STAT_JA[m[1]], v); mul(_STAT_JA[m[2]], v); }
+    d = d.replace(_RE_PAIR, '');
+    for (const m of _all(_RE_PCT, d)) { const v = _UP.has(m[3]) ? 1 + +m[2] / 100 : 1 - +m[2] / 100;
+      for (const k of (_STAT_JA[m[1]] === 'all' ? ['speed','power','stamina'] : [_STAT_JA[m[1]]])) mul(k, v); }
+    return mult;
+  }
+
+  // item = APIの equipment / charm。戻り値 {speed,power,stamina,_sigma} か null。
+  // 反映できなかったものは skipped 配列に効果名を積む（黙って落とさない）。
+  function itemMult(item, M, skipped, ctx) {
+    if (!item) return null;
+    const label = String(item.effect_label || '').trim();
+    const desc  = String(item.effect_description || '');
+    const push  = () => { if (skipped) skipped.push(label || item.name || '?'); return null; };
+    const scopeTbl = M.item_scope || {};
+    const alias = (M.item_key_alias || {})[String(item.effect_key || '').replace(/^(?:gear|charm|item)_/, '')];
+    const c = scopeTbl[label] || scopeTbl[alias || ''];
+    if (!c) return push();
+    if (c.scope === 'variance') {
+      const m = desc.match(/約?(半分|\d+(?:\.\d+)?)[%％]?/);
+      let sg = 0.5;
+      if (m && m[1] !== '半分') sg = 1 - parseFloat(m[1]) / 100;
+      return { _sigma: Math.max(0.05, sg) };
+    }
+    if (c.scope === 'learned' || c.scope === 'same_species') return push();
+    // 馬場限定（芝啜り／泥啜り）は、そのレースの馬場が分かっていれば判定できる。
+    // ctx を渡さない呼び出しでは従来どおり採用しない。
+    let aptDuty = null;
+    if (c.scope === 'aptitude') {
+      const arg = c.scope_arg;
+      if (!ctx || !arg || (arg !== ctx.dist && arg !== ctx.track)) return push();
+      aptDuty = 1;                 // 条件が合っている間はずっと効く
+    }
+    const mult = pctMults(desc);
+    if (!Object.keys(mult).length) return push();
+    let duty = aptDuty != null ? aptDuty
+      : Math.min(Math.max(c.duty == null ? 1 : c.duty, 0), 1);
+    const out = {};
+    // 先頭の間だけ効く装備（首位の呪い）。発動割合は馬によって桁違いに違うので、
+    // 1着確率が分かっていればそこから引き直す（Python: LEAD_DUTY_A/B と同じ式）。
+    // 分からない1パス目は c.duty のまま。素の倍率と使った duty を持ち帰り、
+    // 2パス目（leadAdjustedBase）で割り戻す。
+    if (c.scope === 'lead') {
+      if (ctx && ctx.p_win != null && ctx.n_field) {
+        const a = M.lead_duty_a == null ? 0.655 : M.lead_duty_a;
+        const b = M.lead_duty_b == null ? 0.345 : M.lead_duty_b;
+        duty = Math.min(1, a * ctx.p_win + b / ctx.n_field);
+      }
+      for (const k of Object.keys(mult)) out['_lead_' + k] = mult[k];
+      out._lead_duty0 = duty;
+    }
+    for (const k of Object.keys(mult)) out[k] = 1 + (mult[k] - 1) * duty;
+    return out;
+  }
+
+  // 1頭ぶんの装備＋お守りを畳み込んで {speed,power,stamina} に掛ける。
+  // ⚠ ステータスの**加算**ぶん（SP+25 など）は API の speed に既に入っている。
+  //    ここで掛けるのは**倍率**だけ（Python: parse_unified と同じ切り分け）。
+  // 「先頭の間だけ効く」装備の duty を1着確率から引き直して、もう一度予測する。
+  // Python: lead_adjusted_base と同じ。1パス目で (1+(m-1)*duty0) を掛けてあるので、
+  // それで割ってから新しい duty を掛け直す。戻り値 [新しいbase, 引き直した馬の記録]。
+  function leadAdjustedBase(horses, base, dist, track, M, sigma, nSim) {
+    const idx = [];
+    for (let i = 0; i < horses.length; i++) if (horses[i].item_lead) idx.push(i);
+    if (!idx.length) return [base, null];
+    const win = simulateTrifecta(base, horseSigmas(horses, sigma, M),
+                                 nSim || 20000, 42, false).win;
+    let tot = 0; for (const w of win) tot += w;
+    if (!(tot > 0)) return [base, null];
+    const n = horses.length;
+    const a = M.lead_duty_a == null ? 0.655 : M.lead_duty_a;
+    const b = M.lead_duty_b == null ? 0.345 : M.lead_duty_b;
+    const hs2 = horses.map(h => Object.assign({}, h));
+    const notes = [];
+    for (const i of idx) {
+      const L = horses[i].item_lead, p = win[i] / tot;
+      const d0 = +L.duty0 || 0, d1 = Math.min(1, a * p + b / n);
+      for (const k of ['speed', 'power', 'stamina']) {
+        const m = +L[k] || 1;
+        if (m === 1) continue;
+        hs2[i][k] = horses[i][k] * (1 + (m - 1) * d1) / (1 + (m - 1) * d0);
+      }
+      const lsc = M.lead_stamina_cost == null ? 1.04 : M.lead_stamina_cost;
+      hs2[i].stamina_cost_mult = 1 + (lsc - 1) * d1;
+      notes.push({ name: horses[i].name, p: p, d0: d0, d1: d1 });
+    }
+    return [predictBase(hs2, dist, track, M), notes];
+  }
+
+  function applyItems(h, M, skipped, ctx) {
+    let sig = 1;
+    for (const it of [h.equipment, h.charm]) {
+      const m = itemMult(it, M, skipped, ctx);
+      if (!m) continue;
+      if (m._sigma != null) { sig *= m._sigma; continue; }
+      if (m._lead_duty0 != null) {
+        h.item_lead = { duty0: m._lead_duty0 };
+        // 先頭でだけ効く装備はスタミナ消費も増やす（実測 ×1.04）。1パス目は一律 duty ぶん。
+        const lsc = M.lead_stamina_cost == null ? 1.04 : M.lead_stamina_cost;
+        h.stamina_cost_mult = 1 + (lsc - 1) * m._lead_duty0;
+        for (const k of ['speed','power','stamina']) {
+          if (m['_lead_' + k]) h.item_lead[k] = m['_lead_' + k];
+        }
+      }
+      for (const k of ['speed','power','stamina']) if (m[k]) h[k] = h[k] * m[k];
+    }
+    h.item_sigma_mult = sig;
+    return h;
+  }
+
+  // --- 分散低減スキル（安定感など）による σ 倍率（Python: sigma_multiplier）---
+  function sigmaMultiplier(passives, M, extraMult) {
+    let m = (extraMult == null ? 1 : +extraMult);
+    for (const p of (passives || [])) {
+      const sp = M.spec[p];
+      if (sp) m *= (sp.sigma_mult == null ? 1 : +sp.sigma_mult);
+    }
+    if (m === 1) return 1;
+    const f = Math.min(Math.max(M.variance_share, 0), 1);
+    return Math.sqrt(f * m * m + (1 - f));
+  }
+
+  // --- スタミナ収支（Python: stamina_budget）---
+  // 定数は model.json 経由で Python から来る。JS 側には数値を持たせない。
+  function staminaBudget(e, dist, M, costMult) {
+    const L = (M.stamina_cost_law || {})[dist];
+    if (!L) return [0, 0, 0];
+    const w = M.phase_early, b = (M.dist_balance || {})[dist] || [1, 1, 1];
+    const base = e.speed * w[0] * b[0] + e.power * w[1] * b[1] + e.stamina * w[2] * b[2];
+    // costMult は消費を変える装備・パッシブぶん。clamp の**後**に掛かる（Python と同じ）。
+    const need = Math.min(Math.max(L.c * base, L.lo), L.hi) * L.n_seg * (+costMult || 1);
+    const have = Math.floor(e.stamina);
+    return [need, Math.max(0, need - have), Math.max(0, have - need)];
+  }
+
+  // --- 1頭ぶんの特徴量（Python: _row_features）を {名前: 値} で返す ---
+  function rowFeatures(h, dist, track, M, ctx) {
+    const e = effectiveStats(h.speed, h.power, h.stamina, h.passives, dist, track, M, ctx);
+    const lg = { SP: Math.log(Math.max(e.speed, 1)), PW: Math.log(Math.max(e.power, 1)),
+                 ST: Math.log(Math.max(e.stamina, 1)) };
+    const ln = { SP: e.speed / 100, PW: e.power / 100, ST: e.stamina / 100 };
+    const f = {};
+    for (const d of M.dist_list) {
+      const m = (dist === d) ? 1 : 0;
+      f[`${d}:切片`] = m;
+      for (const s of ['SP', 'PW', 'ST']) {
+        f[`${d}:log(${s})`] = m * lg[s];
+        f[`${d}:lin(${s})`] = m * ln[s];
+      }
+    }
+    const bud = staminaBudget(e, dist, M, (ctx && ctx.stamina_cost_mult) || 1);
+    f['スタミナ余り'] = bud[2] / 10;
+    // 不足は**必要量に対する割合**。同じ「不足5」でも短距離ではレースの2割を
+    // 空っぽで走ることになり、長距離では6%で済む。×5 は列の桁を合わせるため。
+    // （Python: _row_features と同じ式。timeline 2,159頭の実測に基づく）
+    f['スタミナ不足'] = 5 * bud[1] / Math.max(bud[0], 1);
+    const cond = h.condition || '普通';
+    f['好調'] = cond === '好調' ? 1 : 0;
+    f['不調'] = cond === '不調' ? 1 : 0;
+    const pset = new Set(h.passives || []);
+    for (const p of M.unspecced) {
+      const has = pset.has(p) ? 1 : 0;
+      if (M.catalog[p] === 'aptitude') {
+        const [col, val] = M.aptitude_match[p];
+        const ok = (col === 'track') ? (track === val) : (dist === val);
+        f[p] = ok ? has : 0;
+      } else {
+        f[p] = has;
+        for (const d of M.dist_list) {
+          f[`${p}×${d}`] = M.interaction_shrink * has * ((dist === d) ? 1 : 0);
+        }
+      }
+    }
+    return f;
+  }
+
+  // --- 同族嫌悪の発動条件（Python: same_species_flags）---
+  function sameSpeciesFlags(horses) {
+    const key = h => String(h.species || String(h.name || '').replace(/\s*#\s*\d+\s*$/, '')).trim();
+    const cnt = {};
+    horses.forEach(h => { const k = key(h); cnt[k] = (cnt[k] || 0) + 1; });
+    return horses.map(h => cnt[key(h)] >= 2);
+  }
+
+  // --- レース内で中心化した予測値（Python: predict_base）---
+  function predictBase(horses, dist, track, M) {
+    const same = sameSpeciesFlags(horses);
+    const raw = horses.map((h, i) => {
+      const f = rowFeatures(h, dist, track, M,
+        { same_species: same[i], stamina_cost_mult: h.stamina_cost_mult || 1 });
+      let s = M.intercept;
+      for (const k of Object.keys(f)) {
+        const c = M.coef[k];
+        if (c !== undefined) s += c * f[k];
+      }
+      return s;
+    });
+    const mean = raw.reduce((a, b) => a + b, 0) / raw.length;
+    return raw.map(x => x - mean);
+  }
+
+  // --- 決定的な正規乱数（Python の default_rng と値は違うが、統計的性質は同じ）---
+  // 同じシードなら毎回同じ結果になり、検証・再現ができる。
+  function makeRng(seed) {
+    let s = seed >>> 0;
+    const u32 = () => {                       // mulberry32
+      s = (s + 0x6D2B79F5) >>> 0;
+      let t = s;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    let spare = null;
+    return () => {                            // Box-Muller
+      if (spare !== null) { const v = spare; spare = null; return v; }
+      let u = 0, v = 0, sq = 0;
+      do { u = u32() * 2 - 1; v = u32() * 2 - 1; sq = u * u + v * v; }
+      while (sq >= 1 || sq === 0);
+      const m = Math.sqrt(-2 * Math.log(sq) / sq);
+      spare = v * m;
+      return u * m;
+    };
+  }
+
+  // --- モンテカルロ（Python: simulate_trifecta）---
+  // 上位3頭だけ分かればよいので全体ソートはしない（16頭でも軽い）。
+  // needCombo=false で組の集計（Map への出し入れ）を省く。単勝の勝率しか要らない
+  // 呼び出しではここが処理時間の大半（Python の need_combo と同じ）。
+  function simulateTrifecta(base, sigmas, nSim, seed, needCombo) {
+    const wantCombo = needCombo !== false;
+    const n = base.length;
+    const randn = makeRng(seed == null ? 42 : seed);
+    const win = new Float64Array(n);
+    const combo = new Map();
+    const val = new Float64Array(n);
+    for (let it = 0; it < nSim; it++) {
+      for (let i = 0; i < n; i++) val[i] = base[i] + randn() * sigmas[i];
+      // 上位3つを1パスで求める
+      let a = -1, b = -1, c = -1;
+      for (let i = 0; i < n; i++) {
+        const x = val[i];
+        if (a < 0 || x > val[a]) { c = b; b = a; a = i; }
+        else if (b < 0 || x > val[b]) { c = b; b = i; }
+        else if (c < 0 || x > val[c]) { c = i; }
+      }
+      win[a]++;
+      if (wantCombo && n >= 3) {
+        const k = (a * n + b) * n + c;
+        combo.set(k, (combo.get(k) || 0) + 1);
+      }
+    }
+    const winP = Array.from(win, x => x / nSim);
+    const comboP = [];
+    for (const [k, v] of combo) {
+      comboP.push({ i: Math.floor(k / (n * n)), j: Math.floor(k / n) % n, k: k % n,
+                    p: v / nSim });
+    }
+    comboP.sort((x, y) => y.p - x.p);
+    return { win: winP, combo: comboP };
+  }
+
+  function horseSigmas(horses, sigma, M) {
+    return horses.map(h => sigma * sigmaMultiplier(h.passives, M, h.item_sigma_mult));
+  }
+
+  // --- 表示オッズ → 市場の暗黙勝率（Python: market_win_prob）---
+  // floor 以下は「まだ誰も賭けていない（プレースホルダ）」として除外する。
+  // 下限に張り付いた本命の**本当の**オッズを渡すときは floor=1.0 で呼ぶこと。
+  // floor は呼び出し側が M.odds_floor を渡す（JS 側に 1.5 を持たせない）。
+  function marketWinProb(odds, floor) {
+    const raw = [];
+    let sum = 0;
+    for (let i = 0; i < odds.length; i++) {
+      const o = +odds[i];
+      const r = (Number.isFinite(o) && o > floor) ? 1.0 / o : 0.0;
+      raw.push(r);
+      sum += r;
+    }
+    if (!(sum > 0)) return null;
+    return raw.map(r => r / sum);
+  }
+
+  // --- 下限オッズの正体を判定（Python: diagnose_floor_odds）---
+  // 1.5 は未投票馬のプレースホルダであると同時に**ゲームの最低オッズ**でもある。
+  // シェア 2/3 超の大本命はお金が入っていても 1.50 と表示されるので、これを
+  // 「投入額0」と誤認すると実効オッズを桁違いに過大評価して大本命に高配当の
+  // 買い推奨を出してしまう。単勝は控除0%なので、お金が入っている馬だけで
+  // Σ(1/od)=1 が成り立つ。その不足分 residual が下限表示の馬のシェアになる。
+  function diagnoseOddsFloor(odds, myAmounts, M) {
+    const fl = M.odds_floor, n = odds.length;
+    const od = [], mine = [], atFloor = [], priced = [];
+    let mineSum = 0;
+    for (let i = 0; i < n; i++) {
+      const o = +odds[i];
+      // Python の nan_to_num(nan=0.0) 相当。未入力（undefined）も 0 扱い。
+      const m = myAmounts ? +myAmounts[i] : 0;
+      od.push(o);
+      mine.push(Number.isNaN(m) ? 0 : m);
+      mineSum += mine[i];
+      atFloor.push(Number.isFinite(o) && Math.abs(o - fl) < 1e-9);
+      priced.push(Number.isFinite(o) && o > fl);
+    }
+    const out = { unbet: od.map(() => false), odds_eff: od.slice(),
+                  ambiguous: false, residual: null, messages: [] };
+    if (!atFloor.some(Boolean)) return out;
+
+    // 自分で買った馬は、下限表示でも「お金が入っている」ことが確定している
+    const knownBet = atFloor.map((f, i) => f && mine[i] > 0);
+    const cand = atFloor.map((f, i) => f && !knownBet[i]);   // 未投票かもしれない馬
+    const nanAtFloor = () => { for (let i = 0; i < n; i++) if (atFloor[i]) out.odds_eff[i] = NaN; };
+    const markUnbet = () => { for (let i = 0; i < n; i++) if (cand[i]) out.unbet[i] = true; };
+
+    if (!priced.some(Boolean)) {
+      // 全馬が下限表示。誰も賭けていない（プール空）か、1頭が総取りしている状態。
+      if (mineSum > 0) {
+        out.ambiguous = true;
+        nanAtFloor();
+        out.messages.push(`⚠ 全馬のオッズが下限 ${fl} のままですが、自分の購入額があるためプールは` +
+          '空ではありません。どの馬にお金が入っているか判別できないため、' +
+          '単勝の推奨は出しません。');
+      } else {
+        markUnbet();
+      }
+      return out;
+    }
+
+    let S = 0;
+    for (let i = 0; i < n; i++) if (priced[i]) S += 1.0 / od[i];
+    const residual = 1.0 - S;
+    out.residual = residual;
+
+    if (residual <= M.floor_residual_unbet) {
+      // Σ(1/od) がほぼ 1 → 下限表示の馬にはお金が入っていない
+      markUnbet();
+      if (knownBet.some(Boolean)) for (let i = 0; i < n; i++) if (knownBet[i]) out.odds_eff[i] = NaN;
+      return out;
+    }
+    if (residual < M.floor_residual_real) {
+      // どちらとも言い切れない中間帯（丸め誤差・データの取得ずれなど）。安全側に倒す。
+      out.ambiguous = true;
+      nanAtFloor();
+      out.messages.push(`△ 単勝オッズの合計 Σ(1/od)=${S.toFixed(3)} がわずかに 1 を割っています` +
+        `（残り ${(residual * 100).toFixed(1)}%）。オッズ ${fl} 表示の馬が未投票か` +
+        '本命かを判別できないため、その馬は単勝の推奨から外します。');
+      return out;
+    }
+
+    // residual が大きい＝下限表示の馬に実際のお金が入っている
+    const idx = [];
+    for (let i = 0; i < n; i++) if (cand[i]) idx.push(i);
+    if (idx.length === 1 && !knownBet.some(Boolean)) {
+      out.odds_eff[idx[0]] = 1.0 / residual;   // 下限で隠れていた本当のオッズ
+      out.messages.push(`⚠ オッズ ${fl} 表示の馬は「未投票」ではなく、プールの約 ${(residual * 100).toFixed(0)}% を` +
+        `集めた大本命です（Σ(1/od)=${S.toFixed(3)}）。表示は下限に張り付いているだけなので、` +
+        `本当のオッズ ≒ ${(1.0 / residual).toFixed(2)} 倍として計算します。`);
+    } else {
+      out.ambiguous = true;
+      nanAtFloor();
+      out.messages.push(`⚠ オッズ ${fl} 表示の馬が ${atFloor.filter(Boolean).length}頭 あり、そのうち1頭が` +
+        `プールの約 ${(residual * 100).toFixed(0)}% を集めた大本命です（Σ(1/od)=${S.toFixed(3)}）。` +
+        `どの馬かはオッズだけでは判別できないため、${fl} 表示の馬は` +
+        '単勝の推奨から外します（ゲーム画面の投票額を確認してください）。');
+    }
+    return out;
+  }
+
+  // --- 単勝の配分（Python: win_bet_picks_pool）---
+  // パリミュチュエルなので自分が k口 入れると 実効オッズ=(P+Σk·u)/(P_i+k_i·u) と必ず下がる。
+  // 表示オッズのまま計算すると期待値を過大評価するので、合計EVが最大になる配分を
+  // 「限界EVが一番大きい馬へ1口ずつ」の貪欲法で求める。
+  // opts = {stakeUnit, totalUnits, maxUnits, riskCapFrac, myUnits, unbet}（単位は M.win_* から）。
+  function winBetPicksPool(names, winP, odds, pool, bankroll, kellyFrac, edgeMin, opts) {
+    const o = opts || {};
+    const unit = +o.stakeUnit, totalUnits = +o.totalUnits, maxUnits = +o.maxUnits;
+    const riskCapFrac = (o.riskCapFrac == null ? 0.10 : +o.riskCapFrac);
+    const n = names.length;
+    const od = [], p = [], unb = [], k0 = [], ok = [];
+    for (let i = 0; i < n; i++) {
+      od.push(+odds[i]);
+      p.push(+winP[i]);
+      unb.push(o.unbet ? !!o.unbet[i] : false);
+      // k0 = すでに買った分。pool と P_i は「現在の値」＝ k0 を含んでいるので、
+      // プールの再計算で k0 を足してはいけない（二重計上で希薄化を過小評価する）。
+      k0.push(o.myUnits && o.myUnits[i] != null ? Math.trunc(o.myUnits[i]) : 0);
+      ok.push(Number.isFinite(od[i]) && p[i] > 0 && (od[i] > 1.0 || unb[i]));
+    }
+    if (pool == null || pool <= 0 || !ok.some(Boolean)) return [[], null];
+    // 未投票の馬（オッズが初期値のまま）は「その馬への投入額 0」。
+    // 表示オッズ 1.5 をそのまま使うと実際とかけ離れるので 0 として扱う。
+    const P_i = [];
+    for (let i = 0; i < n; i++) P_i.push((ok[i] && !unb[i]) ? pool / (od[i] > 0 ? od[i] : 1.0) : 0.0);
+
+    const k = od.map(() => 0);
+    const already = k0.reduce((a, b) => a + b, 0);
+    const riskUnits = Math.max(1, Math.floor(riskCapFrac * bankroll / unit));
+    const budget = Math.min(Math.trunc(totalUnits), riskUnits) - already;
+    if (budget <= 0) return [[], { note: '既に上限まで購入済み' }];
+
+    // これから追加する kv 口ぶんの期待値。既存の k0 は pool / P_i に織り込み済み。
+    const totalEv = kv => {
+      let sk = 0;
+      for (let i = 0; i < n; i++) sk += kv[i];
+      const Pnew = pool + sk * unit;
+      let ev = 0;
+      for (let i = 0; i < n; i++) {
+        if (kv[i] <= 0) continue;
+        const Pi = P_i[i] + kv[i] * unit;
+        ev += kv[i] * unit * (p[i] * (Pi > 0 ? Pnew / Pi : 0.0) - 1.0);
+      }
+      return ev;
+    };
+
+    // ケリー上限（1口時の実効オッズで計算）
+    const caps = od.map(() => 0);
+    for (let i = 0; i < n; i++) {
+      if (!ok[i]) continue;
+      const eff1 = (pool + unit) / (P_i[i] + unit);
+      const edge = p[i] * eff1 - 1;
+      if (edge < edgeMin || eff1 <= 1) continue;
+      const f = edge / (eff1 - 1);
+      caps[i] = Math.max(0, Math.min(Math.floor(kellyFrac * f * bankroll / unit), Math.trunc(maxUnits)));
+    }
+
+    let base = totalEv(k), used = 0;
+    while (used < budget) {
+      let bestI = -1, bestGain = 1e-9;
+      for (let i = 0; i < n; i++) {
+        if (!ok[i] || k[i] + k0[i] >= caps[i]) continue;
+        const trial = k.slice();
+        trial[i] += 1;
+        const g = totalEv(trial) - base;
+        if (g > bestGain) { bestGain = g; bestI = i; }
+      }
+      if (bestI < 0) break;
+      k[bestI] += 1;
+      base = totalEv(k);
+      used += 1;
+    }
+
+    const units = k.reduce((a, b) => a + b, 0);
+    const Pnew = pool + units * unit;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      if (k[i] <= 0) continue;
+      const eff = Pnew / (P_i[i] + k[i] * unit);
+      out.push({ name: names[i], p: p[i], odds: (unb[i] ? null : od[i]), unbet: unb[i],
+                 eff_od: eff, edge: p[i] * eff - 1, units: k[i], stake: k[i] * unit,
+                 ev: k[i] * unit * (p[i] * eff - 1) });
+    }
+    out.sort((a, b) => b.ev - a.ev);
+    const summary = { units: units, invest: units * unit, ev: base,
+                      pool_before: pool, pool_after: Pnew,
+                      hit: out.reduce((s, r) => s + r.p, 0), unit: unit,
+                      max_units: Math.trunc(totalUnits), already: already };
+    return [out, summary];
+  }
+
+  // --- 3連単1組の最適口数（Python: optimal_units_ev）---
+  // パリミュチュエルなので自分が k口 入れるとその組の取り分が薄まる。
+  // 連続解 k_raw の floor だけを見ると EV を取りこぼすので floor+1 と比べる。
+  function optimalUnitsEv(p, od, pTot, stakeUnit, maxUnits) {
+    if (p <= 0 || p >= 1 || !od || !Number.isFinite(od) || od <= 1) return [0, 0.0, od];
+    if (p <= 1.0 / od) return [0, 0.0, od];
+    if (pTot <= 0) return [1, (p * od - 1) * stakeUnit, od];
+    const pc = pTot / od;
+    const inner = p * (od - 1) / (1.0 - p);
+    const kRaw = (pTot / (od * stakeUnit)) * (Math.sqrt(inner) - 1);
+    if (kRaw <= 0) return [0, 0.0, od];
+    let k;
+    if (kRaw < 1) {
+      const eff1 = (pTot + stakeUnit) / (pc + stakeUnit);
+      if (p * eff1 > 1) k = 1;
+      else return [0, 0.0, od];
+    } else {
+      const ev = kk => {
+        if (kk <= 0) return -1.0;
+        const e = (pTot + kk * stakeUnit) / (pc + kk * stakeUnit);
+        return (p * e - 1) * stakeUnit * kk;
+      };
+      const kLo = Math.min(maxUnits, Math.trunc(kRaw));   // Python の int() は 0 方向に切る
+      const kHi = Math.min(maxUnits, kLo + 1);
+      k = ev(kHi) > ev(kLo) ? kHi : kLo;
+    }
+    const effOd = (pTot + k * stakeUnit) / (pc + k * stakeUnit);
+    return [k, (p * effOd - 1) * stakeUnit * k, effOd];
+  }
+
+  // --- 3連単の安定運用配分（Python: allocate_units_stable）---
+  // cands = [{key, p, od}]（key は結果 Map のキーになる任意の文字列）。
+  // opts = {budget, stakeUnit, maxPerCombo}。戻り値は key → [k, ev, eff] の Map。
+  // 他の組に置いた口数もプールに入って**全組の**払戻を押し上げるので、1口足すかは
+  // ポートフォリオ全体の EV で判断する（組ごとの EV で見ると払戻を過小評価する）。
+  function allocateUnitsStable(cands, pTotal, bankroll, kellyFrac, maxRiskFrac, edgeMin, opts) {
+    const o = opts || {};
+    const stakeUnit = +o.stakeUnit;
+    const budget = +o.budget;
+    const maxPerCombo = (o.maxPerCombo == null ? budget : +o.maxPerCombo);
+    const res = new Map();
+    if (pTotal <= 0 || bankroll <= 0) return res;
+    const riskUnits = Math.max(1, Math.floor(maxRiskFrac * bankroll / stakeUnit));
+    const totalCap = Math.min(budget, riskUnits);
+
+    const items = [];
+    for (const c of cands) {
+      const p = +c.p, od = +c.od;
+      // inf/nan のオッズが通ると口数計算が NaN になって画面が落ちる
+      if (!od || !Number.isFinite(od) || od <= 1 || !(p > 0 && p < 1)) continue;
+      const pc = pTotal / od;
+      const eff1 = (pTotal + stakeUnit) / (pc + stakeUnit);
+      const edge = p * eff1 - 1;
+      if (edge < edgeMin) continue;
+      const f = edge / (eff1 - 1);
+      const kKelly = Math.floor(kellyFrac * f * bankroll / stakeUnit);
+      const kEvmax = optimalUnitsEv(p, od, pTotal, stakeUnit, maxPerCombo)[0];
+      let cap = Math.min(kEvmax > 0 ? kEvmax : 0, maxPerCombo);
+      cap = Math.min(cap, Math.max(1, kKelly));
+      if (cap >= 1) items.push({ key: c.key, p: p, od: od, cap: cap });
+    }
+    if (!items.length) return res;
+
+    // alloc は key ごと（同じ key が2件あれば Python の dict と同じく共有される）
+    const alloc = new Map();
+    for (const it of items) alloc.set(it.key, 0);
+    const totalEv = () => {
+      let totU = 0;
+      for (const v of alloc.values()) totU += v;
+      let s = 0.0;
+      for (const it of items) {
+        const k = alloc.get(it.key);
+        if (k <= 0) continue;
+        const pc = pTotal / it.od;
+        const eff = (pTotal + totU * stakeUnit) / (pc + k * stakeUnit);
+        s += (it.p * eff - 1) * stakeUnit * k;
+      }
+      return s;
+    };
+
+    // 限界EVが一番大きい組へ1口ずつ。同点は先に出てきた組が勝つ（> で比較）ので、
+    // items の順序＝Python の dict の挿入順を崩すと結果がズレる。
+    let used = 0, baseEv = 0.0;
+    while (used < totalCap) {
+      let best = null, bestM = 1e-9;
+      for (const it of items) {
+        if (alloc.get(it.key) >= it.cap) continue;
+        alloc.set(it.key, alloc.get(it.key) + 1);
+        const m = totalEv() - baseEv;
+        alloc.set(it.key, alloc.get(it.key) - 1);
+        if (m > bestM) { bestM = m; best = it.key; }
+      }
+      if (best === null) break;
+      alloc.set(best, alloc.get(best) + 1);
+      used += 1;
+      baseEv += bestM;
+    }
+
+    for (const it of items) {
+      const k = alloc.get(it.key);
+      if (k > 0) {
+        const pc = pTotal / it.od;
+        const eff = (pTotal + used * stakeUnit) / (pc + k * stakeUnit);
+        res.set(it.key, [k, (it.p * eff - 1) * stakeUnit * k, eff]);
+      }
+    }
+    return res;
+  }
+
+  // --- 未成立の組に各1口だけ置く（Python: unformed_sleeve_picks）---
+  // 的中時は全プール総取りなので実効オッズ = (プール総額 + 1口) / 1口。
+  // ⚠ 高EVだが**全部外れる確率も高い**。既定は OFF。
+  // comboProb = [[馬indexの配列, p], ...]（Map でも可。Python の dict と同じ順序で渡すこと）。
+  // opts = {pMin, edgeMin, maxUnits, remainingBudget, stakeUnit, pScale}。
+  function unformedSleevePicks(comboProb, disp, odOf, pTotal, opts) {
+    const o = opts || {};
+    const stakeUnit = +o.stakeUnit;
+    const pMin = (o.pMin == null ? 0.05 : +o.pMin);
+    const edgeMin = (o.edgeMin == null ? 0.30 : +o.edgeMin);
+    const maxUnits = (o.maxUnits == null ? 5 : +o.maxUnits);
+    const remainingBudget = +o.remainingBudget;
+    const pScale = (o.pScale == null ? 1.0 : +o.pScale);
+    if (pTotal <= 0 || maxUnits <= 0 || remainingBudget <= 0) return [];
+    const eff = (pTotal + stakeUnit) / stakeUnit;
+    const cand = [];
+    for (const e of comboProb) {
+      const p = e[1] * pScale;           // 市場情報が無い組は λ でモデル確率を割り引く
+      const names = e[0].map(i => disp[i]);
+      if (odOf(names) != null) continue;
+      if (p < pMin || (p * eff - 1) < edgeMin) continue;
+      cand.push({ names: names, p: p, i: cand.length });
+    }
+    // Python の sort は安定。同確率の組の順番が入れ替わると採用される組が変わる。
+    cand.sort((a, b) => (b.p - a.p) || (a.i - b.i));
+    const cap = Math.min(Math.trunc(maxUnits), Math.trunc(remainingBudget));
+    return cand.slice(0, cap).map(c => [c.names, c.p, eff, 1]);
+  }
+
+  return { effectiveStats, sigmaMultiplier, rowFeatures, predictBase,
+           sameSpeciesFlags, simulateTrifecta, horseSigmas, makeRng,
+           pctMults, itemMult, applyItems, leadAdjustedBase,
+           marketWinProb, diagnoseOddsFloor, winBetPicksPool,
+           optimalUnitsEv, allocateUnitsStable, unformedSleevePicks };
+})();
+
+if (typeof module !== 'undefined' && module.exports) module.exports = OasisModel;
+</script>
+<script>
+const M = {"core_version": "3.20.0", "trained_at": "2026-09-02T10:23:15", "n_races": 194, "date_min": "2026/07/28", "date_max": "2026/09/01", "race_spearman": 0.9346017611860548, "coef": {"短距離:切片": -0.0251510486, "短距離:log(SP)": 0.3231788505, "短距離:log(PW)": 0.0421576263, "短距離:log(ST)": -0.055898832, "短距離:lin(SP)": 0.2220729334, "短距離:lin(PW)": 0.1208179687, "短距離:lin(ST)": 0.0111548807, "マイル:切片": 0.0110948075, "マイル:log(SP)": 0.2360089113, "マイル:log(PW)": 0.1192181097, "マイル:log(ST)": 0.0073867026, "マイル:lin(SP)": 0.2063899778, "マイル:lin(PW)": 0.141616024, "マイル:lin(ST)": -0.0226453142, "中距離:切片": 0.015914637, "中距離:log(SP)": 0.1435274601, "中距離:log(PW)": 0.1894820973, "中距離:log(ST)": 0.0780862531, "中距離:lin(SP)": 0.1909254585, "中距離:lin(PW)": 0.1517958625, "中距離:lin(ST)": 0.0161083697, "長距離:切片": -0.0018583959, "長距離:log(SP)": 0.1175723514, "長距離:log(PW)": 0.1739973606, "長距離:log(ST)": 0.1138246349, "長距離:lin(SP)": 0.1289469369, "長距離:lin(PW)": 0.1603492385, "長距離:lin(ST)": 0.0868155924, "スタミナ余り": 0.0185342218, "スタミナ不足": -0.1061178753, "好調": 0.037519259, "不調": 0.0309359092, "粘り腰": 0.0078991294, "粘り腰×短距離": -0.0095579429, "粘り腰×マイル": 0.0013792835, "粘り腰×中距離": 0.0095845387, "粘り腰×長距離": 0.0025436855}, "intercept": -2.2329395997030113, "race_sigma": 0.02155, "tri_sigma": 0.02538, "spec": {"スピードスター": {"mult": {"speed": 1.35, "stamina": 0.9}, "scope": "always", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}, "脳筋": {"mult": {"power": 1.35, "speed": 0.9}, "scope": "always", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}, "マイペース": {"mult": {"stamina": 1.35, "power": 0.9}, "scope": "always", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}, "器用貧乏": {"mult": {"speed": 1.05, "power": 1.05, "stamina": 1.05}, "scope": "always", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}, "スピード大アップ": {"mult": {"speed": 1.25}, "scope": "always", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}, "パワー大アップ": {"mult": {"power": 1.25}, "scope": "always", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}, "スタミナ大アップ": {"mult": {"stamina": 1.25}, "scope": "always", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}, "スピード小アップ": {"mult": {"speed": 1.15}, "scope": "always", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}, "パワー小アップ": {"mult": {"power": 1.15}, "scope": "always", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}, "スタミナ小アップ": {"mult": {"stamina": 1.15}, "scope": "always", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}, "勝負師": {"mult": {"speed": 1.25, "power": 1.25, "stamina": 1.25}, "scope": "conditional", "scope_arg": null, "duty": 0.05, "sigma_mult": 1.0}, "同族嫌悪": {"mult": {"speed": 1.2, "power": 1.2, "stamina": 1.2}, "scope": "same_species", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}, "芝得意": {"mult": {"speed": 1.1, "power": 1.1, "stamina": 1.1}, "scope": "aptitude", "scope_arg": "芝", "duty": 1.0, "sigma_mult": 1.0}, "ダート得意": {"mult": {"speed": 1.1, "power": 1.1, "stamina": 1.1}, "scope": "aptitude", "scope_arg": "ダート", "duty": 1.0, "sigma_mult": 1.0}, "短距離得意": {"mult": {"speed": 1.15, "power": 1.15, "stamina": 1.15}, "scope": "aptitude", "scope_arg": "短距離", "duty": 1.0, "sigma_mult": 1.0}, "マイル得意": {"mult": {"speed": 1.15, "power": 1.15, "stamina": 1.15}, "scope": "aptitude", "scope_arg": "マイル", "duty": 1.0, "sigma_mult": 1.0}, "中距離得意": {"mult": {"speed": 1.15, "power": 1.15, "stamina": 1.15}, "scope": "aptitude", "scope_arg": "中距離", "duty": 1.0, "sigma_mult": 1.0}, "長距離得意": {"mult": {"speed": 1.15, "power": 1.15, "stamina": 1.15}, "scope": "aptitude", "scope_arg": "長距離", "duty": 1.0, "sigma_mult": 1.0}, "ロケットスタート": {"mult": {"speed": 1.12}, "scope": "phase", "scope_arg": "序盤", "duty": 0.287, "sigma_mult": 1.0}, "中盤加速": {"mult": {"power": 1.1}, "scope": "phase", "scope_arg": "中盤", "duty": 0.4, "sigma_mult": 1.0}, "末脚": {"mult": {"power": 1.12}, "scope": "phase", "scope_arg": "終盤", "duty": 0.315, "sigma_mult": 1.0}, "二の脚": {"mult": {"speed": 1.08}, "scope": "phase", "scope_arg": "中盤", "duty": 0.153, "sigma_mult": 1.0}, "ロングスパート": {"mult": {"power": 1.07, "stamina": 0.92}, "scope": "phase", "scope_arg": "終盤", "duty": 0.488, "sigma_mult": 1.0}, "ペース配分": {"mult": {"speed": 0.95, "stamina": 1.15}, "scope": "phase", "scope_arg": "序盤", "duty": 0.29, "sigma_mult": 1.0}, "逃げの心得": {"mult": {"speed": 1.08, "power": 1.08, "stamina": 0.9504}, "scope": "phase", "scope_arg": "序盤", "duty": 0.287, "sigma_mult": 1.0}, "差しの構え": {"mult": {"power": 1.08}, "scope": "conditional", "scope_arg": "中盤", "duty": 0.271, "sigma_mult": 1.0}, "追い込み": {"mult": {"power": 1.12}, "scope": "conditional", "scope_arg": "終盤", "duty": 0.254, "sigma_mult": 1.0}, "競り合い": {"mult": {"power": 1.06}, "scope": "conditional", "scope_arg": null, "duty": 0.655, "sigma_mult": 1.0}, "独走態勢": {"mult": {"stamina": 1.06}, "scope": "conditional", "scope_arg": null, "duty": 0.0, "sigma_mult": 1.0}, "不屈": {"mult": {"power": 1.08}, "scope": "conditional", "scope_arg": null, "duty": 0.065, "sigma_mult": 1.0}, "緊急回復": {"mult": {"stamina": 1.06}, "scope": "conditional", "scope_arg": null, "duty": 0.037, "sigma_mult": 1.0}, "セカンドウインド": {"mult": {"stamina": 1.08}, "scope": "always", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}, "省エネ走法": {"mult": {"stamina": 1.08}, "scope": "always", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}, "安定感": {"mult": {}, "scope": "variance", "scope_arg": null, "duty": 1.0, "sigma_mult": 0.5}, "粘り腰": {"mult": {}, "scope": "learned", "scope_arg": null, "duty": 1.0, "sigma_mult": 1.0}}, "unspecced": ["粘り腰"], "catalog": {"スピードスター": "stat", "脳筋": "stat", "マイペース": "stat", "勝負師": "stat", "器用貧乏": "stat", "同族嫌悪": "stat", "スピード大アップ": "stat", "パワー大アップ": "stat", "スタミナ大アップ": "stat", "スピード小アップ": "stat", "パワー小アップ": "stat", "スタミナ小アップ": "stat", "芝得意": "aptitude", "ダート得意": "aptitude", "短距離得意": "aptitude", "マイル得意": "aptitude", "中距離得意": "aptitude", "長距離得意": "aptitude", "ロケットスタート": "phase", "二の脚": "phase", "独走態勢": "phase", "不屈": "phase", "ロングスパート": "phase", "追い込み": "phase", "中盤加速": "phase", "競り合い": "phase", "省エネ走法": "phase", "差しの構え": "phase", "緊急回復": "phase", "安定感": "phase", "粘り腰": "phase", "セカンドウインド": "phase", "逃げの心得": "phase", "ペース配分": "phase", "末脚": "phase"}, "code_map": {"speed_star": "スピードスター", "muscle_head": "脳筋", "steady_runner": "マイペース", "jack_of_all": "器用貧乏", "speed_l": "スピード大アップ", "power_l": "パワー大アップ", "stamina_l": "スタミナ大アップ", "speed_s": "スピード小アップ", "power_s": "パワー小アップ", "stamina_s": "スタミナ小アップ", "gambler": "勝負師", "same_kind_boost": "同族嫌悪", "turf_specialist": "芝得意", "dirt_specialist": "ダート得意", "short_special": "短距離得意", "mile_special": "マイル得意", "middle_special": "中距離得意", "long_special": "長距離得意", "rocket_start": "ロケットスタート", "mid_acceleration": "中盤加速", "final_kick": "末脚", "second_gear": "二の脚", "long_spurt": "ロングスパート", "pace_control": "ペース配分", "front_runner": "逃げの心得", "closer_stance": "差しの構え", "deep_closer": "追い込み", "duel_spirit": "競り合い", "solo_lead": "独走態勢", "indomitable": "不屈", "emergency_recovery": "緊急回復", "second_wind": "セカンドウインド", "energy_saver": "省エネ走法", "consistency": "安定感", "tenacious": "粘り腰"}, "aptitude_match": {"芝得意": ["track", "芝"], "ダート得意": ["track", "ダート"], "短距離得意": ["dist", "短距離"], "マイル得意": ["dist", "マイル"], "中距離得意": ["dist", "中距離"], "長距離得意": ["dist", "長距離"]}, "dist_list": ["短距離", "マイル", "中距離", "長距離"], "track_list": ["芝", "ダート"], "variance_share": 0.5, "interaction_shrink": 0.5, "stamina_cost_law": {"短距離": {"c": 0.0132, "lo": 2.125, "hi": 2.875, "n_seg": 10}, "マイル": {"c": 0.0197, "lo": 2.267, "hi": 3.067, "n_seg": 15}, "中距離": {"c": 0.03065, "lo": 2.762, "hi": 3.737, "n_seg": 20}, "長距離": {"c": 0.04109, "lo": 2.72, "hi": 3.68, "n_seg": 25}}, "phase_early": [0.6, 0.3, 0.1], "dist_balance": {"短距離": [1.4, 0.8, 0.5], "マイル": [1.0, 1.0, 1.0], "中距離": [0.9, 1.3, 1.3], "長距離": [0.6, 1.0, 1.4]}, "odds_floor": 1.5, "stake_unit": 10000, "lead_duty_a": 0.655, "lead_duty_b": 0.345, "lead_stamina_cost": 1.04, "trifecta_pool_seed": 200000, "max_total_units": 20, "max_units": 20, "min_field_trifecta": 8, "win_pool_seed": 200000, "win_stake_unit": 1000, "trifecta_seed_bug_active": false, "defaults": {"bankroll": 1200000, "kelly_fraction": 0.25, "max_risk_frac": 0.1, "edge_min": 0.1, "win_edge_min": 0.15, "model_weight": 1.0, "min_prob": 0.003, "unformed_max_units": 10, "unformed_p_min": 0.05, "unformed_edge_min": 0.3}, "win_max_total_units": 100, "win_max_units": 100, "unbet_odds": 1.5, "odds_step": 0.01, "floor_residual_unbet": 0.02, "floor_residual_real": 0.1, "item_scope": {"ロケットスタート": {"scope": "phase", "duty": 0.287, "scope_arg": null}, "中盤加速": {"scope": "phase", "duty": 0.4, "scope_arg": null}, "末脚": {"scope": "phase", "duty": 0.315, "scope_arg": null}, "二の脚": {"scope": "phase", "duty": 0.153, "scope_arg": null}, "追い込み": {"scope": "conditional", "duty": 0.254, "scope_arg": null}, "競り合い": {"scope": "conditional", "duty": 0.655, "scope_arg": null}, "復讐刻印": {"scope": "conditional", "duty": 0.065, "scope_arg": null}, "亡者の追走": {"scope": "conditional", "duty": 0.271, "scope_arg": null}, "孤影の疾走": {"scope": "conditional", "duty": 0.101, "scope_arg": null}, "血走り": {"scope": "conditional", "duty": 0.183, "scope_arg": null}, "骨砕き": {"scope": "conditional", "duty": 0.183, "scope_arg": null}, "王殺し": {"scope": "conditional", "duty": 0.175, "scope_arg": null}, "首位の呪い": {"scope": "lead", "duty": 0.079, "scope_arg": null}, "終焉加速": {"scope": "conditional", "duty": 0.2, "scope_arg": null}, "芝啜り": {"scope": "aptitude", "duty": 1.0, "scope_arg": "芝"}, "泥啜り": {"scope": "aptitude", "duty": 1.0, "scope_arg": "ダート"}, "俊足の加護": {"scope": "always", "duty": 1.0, "scope_arg": null}, "持久の加護": {"scope": "always", "duty": 1.0, "scope_arg": null}, "剛力の加護": {"scope": "always", "duty": 1.0, "scope_arg": null}, "調和の加護": {"scope": "always", "duty": 1.0, "scope_arg": null}, "禍福の天秤": {"scope": "always", "duty": 1.0, "scope_arg": null}, "省エネの加護": {"scope": "always", "duty": 1.0, "scope_arg": null}, "安定の加護": {"scope": "variance", "duty": 1.0, "scope_arg": null}, "苦痛慣れ": {"scope": "learned", "duty": 1.0, "scope_arg": null}, "魂継ぎ": {"scope": "conditional", "duty": 0.037, "scope_arg": null}, "黄昏の護り": {"scope": "phase", "duty": 0.315, "scope_arg": null}, "夜明けの護り": {"scope": "phase", "duty": 0.287, "scope_arg": null}, "先導祈願": {"scope": "conditional", "duty": 0.079, "scope_arg": null}, "逆境祈願": {"scope": "conditional", "duty": 0.527, "scope_arg": null}, "禍福転倒": {"scope": "conditional", "duty": 0.183, "scope_arg": null}}, "item_key_alias": {"revenge_mark": "不屈", "twilight_guard": "末脚", "pain_tolerance": "粘り腰", "dirt_gnaw": "ダート得意", "turf_gnaw": "芝得意", "soul_relay": "緊急回復", "dawn_guard": "ロケットスタート", "grave_chase": "差しの構え"}};
+const FIELD = [{"name": "まったり", "speed": 42.0, "power": 94.0, "stamina": 81.0, "condition": "好調", "passives": ["脳筋", "パワー大アップ"]}, {"name": "sui", "speed": 146.0, "power": 40.0, "stamina": 47.0, "condition": "好調", "passives": ["マイル得意", "スピードスター"]}, {"name": "いぬ", "speed": 48.0, "power": 114.0, "stamina": 80.0, "condition": "不調", "passives": ["脳筋", "長距離得意"]}, {"name": "たけのこ", "speed": 167.0, "power": 42.0, "stamina": 37.0, "condition": "不調", "passives": ["スピードスター", "スピード大アップ"]}, {"name": "たかな", "speed": 156.0, "power": 58.0, "stamina": 36.0, "condition": "不調", "passives": ["スピード大アップ", "スピードスター"]}, {"name": "あかり", "speed": 42.0, "power": 141.0, "stamina": 70.0, "condition": "好調", "passives": ["脳筋", "中距離得意"]}, {"name": "はなこ", "speed": 46.0, "power": 132.0, "stamina": 79.0, "condition": "好調", "passives": ["長距離得意", "脳筋"]}, {"name": "ういえれ", "speed": 160.0, "power": 54.0, "stamina": 47.0, "condition": "好調", "passives": ["マイル得意", "スピード大アップ"]}, {"name": "みぃちゃん", "speed": 156.0, "power": 59.0, "stamina": 50.0, "condition": "好調", "passives": ["スピードスター", "マイル得意"]}, {"name": "いちご", "speed": 161.0, "power": 46.0, "stamina": 64.0, "condition": "普通", "passives": ["スピード大アップ", "スピードスター"]}];
+const G = 3.0;                    // 特訓1回あたりの伸び（1〜5の期待値）
+const NSIM = 20000;
+const $ = id => document.getElementById(id);
+const fx = (v, d) => v.toFixed(d);
+
+// --- 選択肢 -------------------------------------------------------------
+for (const s of [$('p1'), $('p2')]) {
+  s.innerHTML = '<option value="">なし</option>'
+    + Object.keys(M.catalog).sort().map(p => `<option>${p}</option>`).join('');
+}
+$('lbs').innerHTML = Object.keys(M.item_scope || {}).map(k => `<option>${k}</option>`).join('');
+$('dist').innerHTML += M.dist_list.map(d => `<option>${d}</option>`).join('');
+$('track').innerHTML += M.track_list.map(t => `<option>${t}</option>`).join('');
+
+// --- 配分の全列挙（30回を3つに割る = 496通り）-----------------------------
+function allocs(n) {
+  const o = [];
+  for (let a = 0; a <= n; a++) for (let b = 0; b <= n - a; b++) o.push([a, b, n - a - b]);
+  return o;
+}
+
+function readCfg() {
+  const item = (p) => {
+    const lb = $(p + '_lb').value.trim(), ds = $(p + '_ds').value.trim();
+    return {
+      add: [+$(p + '_a0').value || 0, +$(p + '_a1').value || 0, +$(p + '_a2').value || 0],
+      it: (lb || ds) ? { effect_label: lb, effect_description: ds } : null };
+  };
+  const eq = item('eq'), ch = item('ch');
+  return {
+    sp: +$('sp').value, pw: +$('pw').value, st: +$('st').value,
+    n: Math.max(0, Math.trunc(+$('nt').value || 0)),
+    cond: $('cond').value,
+    passives: [$('p1').value, $('p2').value].filter(Boolean),
+    add: [eq.add[0] + ch.add[0], eq.add[1] + ch.add[1], eq.add[2] + ch.add[2]],
+    eq: eq.it, ch: ch.it,
+  };
+}
+
+// 配分Aの馬を組み立てる。装備の**加算**は特訓の外、**倍率**は applyItems が掛ける。
+function horseOf(cfg, A, dist, track) {
+  const h = { name: '自馬',
+    speed:   cfg.sp + G * A[0] + cfg.add[0],
+    power:   cfg.pw + G * A[1] + cfg.add[1],
+    stamina: cfg.st + G * A[2] + cfg.add[2],
+    condition: cfg.cond, passives: cfg.passives, equipment: cfg.eq, charm: cfg.ch };
+  return OasisModel.applyItems(h, M, null, { dist: dist, track: track });
+}
+
+// レース内で中心化する前の素点。相手が同じなら順位づけはこれで足りる（中心化は定数ずらし）。
+function rawScore(h, dist, track) {
+  const f = OasisModel.rowFeatures(h, dist, track, M,
+    { same_species: false, stamina_cost_mult: h.stamina_cost_mult || 1 });
+  let s = M.intercept;
+  for (const k of Object.keys(f)) { const c = M.coef[k]; if (c !== undefined) s += c * f[k]; }
+  return [s, f['スタミナ不足'] > 0];
+}
+
+// 基準フィールド10頭に混ぜたときの着順分布。距離をまたいで比べられるのはこれだけ。
+// 1着確率だけだと、育ち切っていない馬はどの距離でも 0% になって差が出ない。
+function rankStats(h, dist, track) {
+  const hs = [h].concat(FIELD);
+  let base = OasisModel.predictBase(hs, dist, track, M);
+  base = OasisModel.leadAdjustedBase(hs, base, dist, track, M, M.race_sigma, 4000)[0];
+  const sg = OasisModel.horseSigmas(hs, M.race_sigma, M);
+  const randn = OasisModel.makeRng(42), n = hs.length;
+  let sum = 0, w = 0, p3 = 0;
+  for (let it = 0; it < NSIM; it++) {
+    const me = base[0] + randn() * sg[0];
+    let r = 1;
+    for (let i = 1; i < n; i++) if (base[i] + randn() * sg[i] > me) r++;
+    sum += r; if (r === 1) w++; if (r <= 3) p3++;
+  }
+  return { rank: sum / NSIM, win: w / NSIM, top3: p3 / NSIM };
+}
+
+// 距離×馬場ごとに、全配分から素点最大を選び、その馬の着順分布まで出す。
+function evalCell(cfg, AS, dist, track) {
+  let best = null;
+  for (const A of AS) {
+    const h = horseOf(cfg, A, dist, track);
+    const r = rawScore(h, dist, track);
+    if (!best || r[0] > best.s) best = { s: r[0], short: r[1], A: A, h: h };
+  }
+  Object.assign(best, rankStats(best.h, dist, track));
+  best.dist = dist; best.track = track;
+  return best;
+}
+
+const stats = h => `${Math.round(h.speed)}/${Math.round(h.power)}/${Math.round(h.stamina)}`;
+const plan = A => `SP${A[0]} PW${A[1]} ST${A[2]}`;
+
+function run() {
+  const cfg = readCfg();
+  const AS = allocs(cfg.n);
+  const ds = $('dist').value ? [$('dist').value] : M.dist_list;
+  const ts = $('track').value ? [$('track').value] : M.track_list;
+  const cells = [];
+  for (const d of ds) for (const t of ts) cells.push(evalCell(cfg, AS, d, t));
+  cells.sort((a, b) => a.rank - b.rank);
+  const top = cells[0];
+
+  // おすすめ距離での配分ベスト5（素点の上位5つだけ勝率を出す）
+  // 隣どうしの配分ばかり並べても差が分からないので、6回ぶん以上離れたものだけ拾う。
+  const sorted = AS.map(A => {
+      const h = horseOf(cfg, A, top.dist, top.track);
+      return { A: A, h: h, s: rawScore(h, top.dist, top.track)[0] };
+    }).sort((a, b) => b.s - a.s);
+  const ranked = [];
+  for (const r of sorted) {
+    if (ranked.length >= 5) break;
+    const far = ranked.every(q => Math.abs(q.A[0] - r.A[0]) + Math.abs(q.A[1] - r.A[1])
+                                + Math.abs(q.A[2] - r.A[2]) >= 6);
+    if (far) ranked.push(r);
+  }
+  for (const r of ranked) Object.assign(r, rankStats(r.h, top.dist, top.track));
+
+  const next = ['スピード', 'パワー', 'スタミナ'][top.A.indexOf(Math.max.apply(null, top.A))];
+  let html = `<div class="box">
+    <div class="big">${top.dist} / ${top.track} ・ ${plan(top.A)}</div>
+    <div class="note">最終ステータス ${stats(top.h)}（SP/PW/ST）・ 基準10頭に混ざったときの平均${fx(top.rank, 2)}着
+    ・3着内 ${fx(top.top3 * 100, 1)}% ・1着 ${fx(top.win * 100, 1)}%
+    ${top.short ? '<span class="warn">・スタミナ不足のまま走ることになります</span>' : ''}</div>
+    <div class="note">残り${cfg.n}回。次の特訓は<b>${next}</b>から。伸びは1〜5のランダムなので、
+    5回ほど回したら実際のステータスを入れて引き直してください。</div></div>`;
+
+  html += '<h2>距離・馬場ごとの上限</h2><div class="tw"><table><tr>'
+    + '<th>距離</th><th>馬場</th><th>配分</th><th>最終ステ</th><th>平均着順</th><th>3着内</th><th>1着</th></tr>'
+    + cells.map((c, i) => `<tr class="${i ? '' : 'best'}"><td>${c.dist}</td><td>${c.track}</td>`
+      + `<td>${plan(c.A)}</td><td>${stats(c.h)}${c.short ? ' <span class="warn">ｽﾀﾐﾅ不足</span>' : ''}</td>`
+      + `<td>${fx(c.rank, 2)}</td><td>${fx(c.top3 * 100, 1)}%</td><td>${fx(c.win * 100, 1)}%</td></tr>`)
+      .join('') + '</table></div>';
+
+  html += `<h2>${top.dist}・${top.track} での配分候補</h2><div class="tw"><table><tr>`
+    + '<th>配分</th><th>最終ステ</th><th>平均着順</th><th>3着内</th></tr>'
+    + ranked.map((r, i) => `<tr class="${i ? '' : 'best'}"><td>${plan(r.A)}</td>`
+      + `<td>${stats(r.h)}</td><td>${fx(r.rank, 2)}</td><td>${fx(r.top3 * 100, 1)}%</td></tr>`)
+      .join('') + '</table></div>';
+
+  html += '<p class="note">相手はどの距離でも同じ基準10頭（現役の完成した馬も混ざっているので、'
+    + '育て終わったばかりの馬は1着確率が 0% になることがあります。平均着順で比べてください）。'
+    + '実際のレースは相手も頭数も毎回違うので、確率の絶対値ではなく距離どうしの差を見てください。</p>';
+  $('out').innerHTML = html;
+}
+
+$('go').addEventListener('click', () => {
+  $('go').disabled = true; $('out').innerHTML = '<p class="note">計算中…</p>';
+  setTimeout(() => { try { run(); } catch (e) { $('out').innerHTML =
+    '<p class="warn">計算に失敗しました: ' + e.message + '</p>'; } $('go').disabled = false; }, 20);
+});
+
+// --- 自己チェック（壊れていたら画面に出す）--------------------------------
+(function selfcheck() {
+  const bad = [];
+  if (allocs(30).length !== 496) bad.push('配分の列挙が496通りでない');
+  if (allocs(5).some(a => a[0] + a[1] + a[2] !== 5)) bad.push('配分の合計が回数と合わない');
+  const c = { sp: 40, pw: 40, st: 40, n: 30, cond: '普通', passives: [], add: [0, 0, 0], eq: null, ch: null };
+  const lo = rawScore(horseOf(c, [0, 0, 30], '短距離', '芝'), '短距離', '芝')[0];
+  const hi = rawScore(horseOf(c, [30, 0, 0], '短距離', '芝'), '短距離', '芝')[0];
+  if (!(hi > lo)) bad.push('短距離でスピード全振りが評価されない');
+  if (FIELD.length < 5) bad.push('基準フィールドが足りない');
+  if (bad.length) $('out').innerHTML = '<p class="warn">自己チェック失敗: ' + bad.join(' / ') + '</p>';
+})();
+</script>
+</body>
+</html>

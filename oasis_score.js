@@ -130,15 +130,24 @@ window.__oasisRun = async () => {
   const parts = e => [0, 1, 2].map(i => e[i] * unit(i) * W[i]);   // 重み後の3成分
   const score = e => { const p = parts(e); return p[0] + p[1]; };   // スタミナはスコアに含めない
 
+  // 並び順: 'def' = 素スコア順（既定）/ 重み後の 's' スピード・'st' スタミナ・'p' パワー が高い順。オッズ更新でも保つ
+  const SORTS = [['def', 'デフォルト'], ['s', 'スピード順'], ['st', 'スタミナ順'], ['p', 'パワー順']];
+  const SIDX = { s: 0, p: 1, st: 2 };
+  let SORT = SIDX[window.__oasisSortKey] != null ? window.__oasisSortKey : 'def';
+
   const f = (n, k) => n.toFixed(k);
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const tri = (a, k) => a.map(v => f(v, k)).join(' / ');
+  // 重み後の3成分。並べ替えに使っている成分だけ強調する
+  const triHi = (a, k) => a.map((v, i) => SIDX[SORT] === i ? '<b class="hi">' + f(v, k) + '</b>' : f(v, k)).join(' / ');
 
   const HEAD = ['#', '馬名', 'オッズ', '実数値 S/P/St', '補正後 S/P/St', '重み後 S / P / (St)',
     '素スコア', '序盤', '中盤', '終盤', 'パッシブ(反映済)', '常時スキル(反映済)', '条件スキル(未反映)'];
 
   function build() {
-    const sorted = rows.slice().sort((a, b) => score(b.eff) - score(a.eff));
+    const sorted = rows.slice().sort((a, b) => SORT === 'def'
+      ? score(b.eff) - score(a.eff)
+      : (parts(b.eff)[SIDX[SORT]] - parts(a.eff)[SIDX[SORT]]) || (score(b.eff) - score(a.eff)));   // 同じ値なら素スコア順
     const dec = MODE === 'norm' ? 1 : 3;
     const LBL = { early: '序盤', mid: '中盤', late: '終盤' };
     const body = sorted.map((r, i) => {
@@ -150,7 +159,7 @@ window.__oasisRun = async () => {
         '<td class="n">' + r.odds + '</td>' +
         '<td class="n dim">' + tri(r.raw, 0) + '</td>' +
         '<td class="n dim">' + tri(r.eff, 1) + '</td>' +
-        '<td class="n">' + tri(bp, dec) + sub + '</td>' +
+        '<td class="n">' + triHi(bp, dec) + sub + '</td>' +
         '<td class="n bs">' + f(b, 1) + '</td>' +
         SEGS.map(k => { const s = score(r.segEff[k]);
           return '<td class="n' + (s > b + 0.005 ? ' up' : '') + '">' + f(s, 1) + '</td>'; }).join('') +
@@ -159,12 +168,14 @@ window.__oasisRun = async () => {
     }).join('');
     document.getElementById('oscBody').innerHTML = body;
     document.getElementById('oscMode').textContent = MODE === 'norm' ? '正規化（平均=100）' : '実数値そのまま';
+    document.querySelectorAll('#oasisScoreBox .sb').forEach(b => b.classList.toggle('on', b.dataset.k === SORT));
     const share = (() => { const t = rows.map(r => parts(r.eff)); const sum = t.reduce((a, p) => a + p[0] + p[1], 0);
       return [0, 1].map(i => Math.round(t.reduce((a, p) => a + p[i], 0) / sum * 100)); })();
     document.getElementById('oscHint').textContent = (MODE === 'norm'
       ? '各ステータスをこのレースの平均で割ってから重み付け（レース内比較専用）'
       : '実数値 × 重み。手計算と同じ値')
-      + '　／　スコア＝S＋P（スタミナは参考表示のみ）　割合 S ' + share[0] + '% ・ P ' + share[1] + '%';
+      + '　／　スコア＝S＋P（スタミナは参考表示のみ）　割合 S ' + share[0] + '% ・ P ' + share[1] + '%'
+      + '　／　並び: ' + (SORT === 'def' ? '素スコアの高い順' : '重み後の' + { s: 'スピード', st: 'スタミナ', p: 'パワー' }[SORT] + 'が高い順');
     // TSV
     const th = ['#', '馬名', 'オッズ', 'S実数', 'P実数', 'St実数', 'S補正後', 'P補正後', 'St補正後',
       'S重み後', 'P重み後', 'St重み後', '素スコア', '序盤(発動)', '中盤(発動)', '終盤(発動)',
@@ -205,11 +216,17 @@ window.__oasisRun = async () => {
     '#oasisScoreBox .sub{font-size:10px;color:#79c39b;letter-spacing:-.02em}' +
     '#oasisScoreBox td.up{color:#79c39b;font-weight:600}' +
     '#oasisScoreBox td.sk{white-space:pre-line;min-width:170px;max-width:320px;font-size:11px;color:#b9c2d4;text-align:left}' +
-    '#oasisScoreBox tbody tr:nth-child(odd){background:#161a24}</style>' +
+    '#oasisScoreBox tbody tr:nth-child(odd){background:#161a24}' +
+    '#oasisScoreBox .sorts{display:inline-flex;border:1px solid #3a4152;border-radius:7px;overflow:hidden}' +
+    '#oasisScoreBox .sorts button.sb{background:#1b2130;color:#b9c2d4;border-radius:0;border-right:1px solid #3a4152;padding:5px 10px}' +
+    '#oasisScoreBox .sorts button.sb:last-child{border-right:0}' +
+    '#oasisScoreBox .sorts button.sb.on{background:#e3b04b;color:#12151c;font-weight:700}' +
+    '#oasisScoreBox b.hi{color:#e3b04b}</style>' +
     '<header><h2>🏇 走行評価スコア</h2><span class="meta">' +
     esc(d.race_date + ' ' + d.race_time + '｜' + DIST + '(' + (METERS[DIST] || '?') + 'm)｜' + SURF +
       '｜重み S' + W[0] + ' / P' + W[1] + ' / St' + W[2]) +
-    '</span><span style="flex:1"></span><span class="meta">方式: <b id="oscMode"></b></span>' +
+    '</span><span class="sorts">' + SORTS.map(([k, t]) => '<button class="sb" data-k="' + k + '">' + t + '</button>').join('') + '</span>' +
+    '<span style="flex:1"></span><span class="meta">方式: <b id="oscMode"></b></span>' +
     '<button id="oscReload">オッズ更新</button>' +
     '<button class="t" id="oscToggle">方式を切替</button>' +
     '<button id="oscCopy">TSVコピー</button><button class="x" id="oscClose">閉じる</button>' +
@@ -222,6 +239,7 @@ window.__oasisRun = async () => {
   box.querySelector('#oscClose').onclick = () => box.remove();
   box.querySelector('#oscReload').onclick = e => { e.target.textContent = '更新中…'; window.__oasisRun(); };
   box.querySelector('#oscToggle').onclick = () => { MODE = MODE === 'norm' ? 'raw' : 'norm'; build(); };
+  box.querySelectorAll('.sb').forEach(b => b.onclick = () => { SORT = b.dataset.k; window.__oasisSortKey = SORT; build(); });
   box.querySelector('#oscCopy').onclick = e => {
     navigator.clipboard.writeText(window.__oasisScore.tsv).then(() => {
       e.target.textContent = 'コピー済'; setTimeout(() => e.target.textContent = 'TSVコピー', 1500);
